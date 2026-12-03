@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { canExportM4a, encodableVideoCodecs, exportAudioOnly, VIDEO_CODEC_LABELS, type VideoCodecChoice } from '../../engine/offline-export';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { canExportM4a, encodableVideoCodecs, exportAudioOnly, exportImageSequence, IMAGE_SEQUENCE_LIMIT, sequenceFrameIndexes, VIDEO_CODEC_LABELS, type VideoCodecChoice } from '../../engine/offline-export';
 import { renderFrame } from '../../engine/renderer';
 import {
   EMBEDDED_SAVE_LIMIT_BYTES,
@@ -109,7 +109,7 @@ function saveErrorMessage(code: SaveErrorCode, blobSize: number): string {
 export function ExportDialog({ onClose }: { onClose: () => void }) {
   // 書き出すのは、いちばん外のシーケンス（まとめたクリップの中に入っていても、全体を書き出す）。
   // まとめたクリップは展開してから渡す（中身はふつうのクリップとして合成される）。
-  const { project, rootSequence } = useEditor();
+  const { project, rootSequence, markIn, markOut } = useEditor();
   const sequence = useMemo(() => flattenNests(rootSequence), [rootSequence]);
   const { settings, updateSettings } = useApp();
   const easy = useEasy();
@@ -130,6 +130,13 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const [codecOk, setCodecOk] = useState<Record<Exclude<VideoCodecChoice, 'auto'>, boolean> | null>(null);
   const [extraBusy, setExtraBusy] = useState<string | null>(null);
   const [m4aOk, setM4aOk] = useState<boolean | null>(null);
+  // 連番の画像: 範囲（全体 / In〜Out）・間隔（全部のコマ / 1 秒に 1 枚）・形式。
+  const hasRange = markIn !== null && markOut !== null && markOut > markIn;
+  const [seqRange, setSeqRange] = useState<'all' | 'marks'>('all');
+  const [seqEvery, setSeqEvery] = useState<'frame' | 'second'>('second');
+  const [seqFormat, setSeqFormat] = useState<'png' | 'jpeg'>('jpeg');
+  const [seqProgress, setSeqProgress] = useState<number | null>(null);
+  const seqCancel = useRef(false);
   useEffect(() => {
     void canExportM4a().then(setM4aOk);
   }, []);
@@ -227,6 +234,42 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       setErrorMessage(e instanceof Error ? e.message : '音を書き出せませんでした');
     } finally {
       setExtraBusy(null);
+    }
+  };
+
+  const seqFrom = seqRange === 'marks' && hasRange ? (markIn as number) : 0;
+  const seqTo = seqRange === 'marks' && hasRange ? Math.min(duration, markOut as number) : duration;
+  const seqCount = duration > 0 ? sequenceFrameIndexes(seqFrom, seqTo, fps, seqEvery === 'frame' ? 1 : fps).length : 0;
+
+  /** 連番の画像を ZIP で書き出す。 */
+  const runImageSequence = async () => {
+    setExtraBusy('seq');
+    setSeqProgress(0);
+    seqCancel.current = false;
+    setErrorCode(null);
+    setErrorMessage(null);
+    setNote(null);
+    try {
+      const target = withoutCaption ? withoutCaptions(sequence) : sequence;
+      const out = await exportImageSequence({
+        sequence: { ...target, aspect, width: size.width, height: size.height },
+        fps,
+        from: seqFrom,
+        to: seqTo,
+        every: seqEvery === 'frame' ? 1 : fps,
+        format: seqFormat,
+        onProgress: setSeqProgress,
+        isCancelled: () => seqCancel.current,
+      });
+      const filename = exportFilename(project.name, aspect, 'zip', new Date(), 'frames');
+      await saveBlob(out.blob, filename);
+      setNote(`${filename} を保存しました（${out.count} 枚・${formatBytes(out.blob.size)}）`);
+    } catch (e) {
+      setErrorCode('unknown');
+      setErrorMessage(e instanceof Error ? e.message : '連番の画像を書き出せませんでした');
+    } finally {
+      setExtraBusy(null);
+      setSeqProgress(null);
     }
   };
 
@@ -746,8 +789,57 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
                   {extraBusy === 'png' ? '保存中…' : `今のコマを画像（PNG・${size.width}×${size.height}）`}
                 </button>
               </div>
+              <div className="seq-export">
+                <span className="field-label">連番の画像（ZIP）</span>
+                <div className="chip-row wrap">
+                  <button type="button" className={seqRange === 'all' ? 'chip active' : 'chip'} disabled={running} onClick={() => setSeqRange('all')}>
+                    全体
+                  </button>
+                  <button
+                    type="button"
+                    className={seqRange === 'marks' ? 'chip active' : 'chip'}
+                    disabled={running || !hasRange}
+                    title={hasRange ? undefined : 'タイムラインで範囲の始め（In）と終わり（Out）を付けると選べます'}
+                    onClick={() => setSeqRange('marks')}
+                  >
+                    範囲（In〜Out）
+                  </button>
+                  <button type="button" className={seqEvery === 'second' ? 'chip active' : 'chip'} disabled={running} onClick={() => setSeqEvery('second')}>
+                    1 秒に 1 枚
+                  </button>
+                  <button type="button" className={seqEvery === 'frame' ? 'chip active' : 'chip'} disabled={running} onClick={() => setSeqEvery('frame')}>
+                    全部のコマ
+                  </button>
+                  <button type="button" className={seqFormat === 'jpeg' ? 'chip active' : 'chip'} disabled={running} onClick={() => setSeqFormat('jpeg')}>
+                    JPEG
+                  </button>
+                  <button type="button" className={seqFormat === 'png' ? 'chip active' : 'chip'} disabled={running} onClick={() => setSeqFormat('png')}>
+                    PNG
+                  </button>
+                </div>
+                {seqProgress !== null ? (
+                  <div className="row">
+                    <span className="muted small">連番の画像を書き出し中… {Math.round(seqProgress * 100)}%</span>
+                    <button type="button" className="ghost" onClick={() => (seqCancel.current = true)}>
+                      中止
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!frameAccurate || duration <= 0 || running || seqCount === 0 || seqCount > IMAGE_SEQUENCE_LIMIT}
+                    onClick={() => void runImageSequence()}
+                  >
+                    連番の画像を書き出す（{seqCount} 枚・{size.width}×{size.height}）
+                  </button>
+                )}
+                {seqCount > IMAGE_SEQUENCE_LIMIT && (
+                  <span className="warn small">{IMAGE_SEQUENCE_LIMIT} 枚までです。「1 秒に 1 枚」にするか、範囲（In〜Out）を付けてください。</span>
+                )}
+                {!frameAccurate && <span className="muted small">この環境では書き出せません。</span>}
+              </div>
               <span className="muted small">
-                音だけ: BGM やナレーションを別に使うとき・音だけ投稿するとき（M4A は小さく、WAV は音を別のソフトで仕上げる用）。画像: 再生位置のコマを、書き出しと同じ大きさで（サムネイル・表紙用）。
+                音だけ: BGM やナレーションを別に使うとき・音だけ投稿するとき（M4A は小さく、WAV は音を別のソフトで仕上げる用）。画像: 再生位置のコマを、書き出しと同じ大きさで（サムネイル・表紙用）。連番の画像: 別のソフトで仕上げるとき・コマを選んで使うとき（frame_000001 から順の名前で、1 つの ZIP に）。
               </span>
             </section>
           </>

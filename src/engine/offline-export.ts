@@ -37,6 +37,7 @@ import {
   type WrappedCanvas,
 } from 'mediabunny';
 import { VIDEO_INPUT_FORMATS } from './formats';
+import { ZipWriter } from './zip';
 import { mediaRegistry } from './media';
 import { renderFrame, type RenderSources } from './renderer';
 import { previousAdjacent } from '../model/ops';
@@ -813,6 +814,109 @@ async function runPass(options: FrameExportOptions, fast: boolean): Promise<Fram
       : null;
   if (audioSource) output.addAudioTrack(audioSource);
 
+  const totalIndexes = Array.from({ length: totalFrames }, (_, i) => i);
+  const renderer = createFrameRenderer(sequence, fps, totalIndexes, ctx);
+
+  let audioFailed = false;
+  try {
+    await output.start();
+
+    const mixLength = mixer?.length ?? 0;
+    let audioSamplesSent = 0;
+    const chunkSamples = Math.round(AUDIO_CHUNK_SECONDS * SAMPLE_RATE);
+    const segmentSamples = Math.round((options.audioSegmentSeconds ?? AUDIO_SEGMENT_SECONDS) * SAMPLE_RATE);
+    /** いま流し込んでいる区間（それより前は捨てる）。 */
+    let segment: { from: number; buffer: AudioBuffer } | null = wholeMix ? { from: 0, buffer: wholeMix } : null;
+
+    const segmentAt = async (sample: number) => {
+      if (segment && sample >= segment.from && sample < segment.from + segment.buffer.length) return segment;
+      const count = Math.min(segmentSamples, mixLength - sample);
+      let buffer: AudioBuffer;
+      try {
+        buffer = await (mixer as AudioMixer).renderSegment(sample, count);
+      } catch {
+        // この区間の音だけ作れなかった。映像は書き出し続け、無音で埋めて、最後に知らせる。
+        audioFailed = true;
+        buffer = new AudioBuffer({ length: count, numberOfChannels: CHANNELS, sampleRate: SAMPLE_RATE });
+      }
+      segment = { from: sample, buffer };
+      return segment;
+    };
+
+    const pushAudioUpTo = async (seconds: number) => {
+      if (!mixer || !audioSource) return;
+      const wanted = Math.min(mixLength, Math.ceil(seconds * SAMPLE_RATE));
+      while (audioSamplesSent < wanted) {
+        const current = await segmentAt(audioSamplesSent);
+        const inSegment = current.from + current.buffer.length - audioSamplesSent;
+        const count = Math.min(chunkSamples, mixLength - audioSamplesSent, inSegment);
+        if (count <= 0) break;
+        await audioSource.add(sliceAudio(current.buffer, audioSamplesSent - current.from, count));
+        audioSamplesSent += count;
+      }
+    };
+
+    for (let i = 0; i < totalFrames; i += 1) {
+      if (isCancelled()) throw new Error('書き出しを中止しました');
+      const time = i / fps;
+
+      await renderer.draw(i);
+      renderer.prefetch();
+      await videoSource.add(time, 1 / fps);
+      // 映像より少し先まで音を流し込んでおく（多重化のバッファを膨らませないため）。
+      await pushAudioUpTo(time + AUDIO_CHUNK_SECONDS * 2);
+
+      onProgress((i + 1) / totalFrames);
+    }
+
+    await pushAudioUpTo(Number.POSITIVE_INFINITY);
+    await output.finalize();
+  } catch (error) {
+    if (output.state === 'started' || output.state === 'pending') await output.cancel().catch(() => undefined);
+    await sink.discard();
+    throw error;
+  } finally {
+    renderer.dispose();
+    mixer?.dispose();
+    // 書き出し用のキャンバスの領域を返す（iOS の WebKit は、たまると新しいキャンバスを作れなくなる）。
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+
+  const mimeType = await output.getMimeType();
+  const blob = await sink.finish(mimeType);
+  // 音のあるプロジェクトなのに音を載せられなかった場合は、黙って無音の動画を渡さない。
+  let warning: string | undefined;
+  if (soundingClips(sequence) > 0) {
+    if (!mixer) warning = '素材から音を取り出せなかったため、音の入っていない動画になりました。';
+    else if (!picked.audioCodec) warning = `この環境では ${picked.ext.toUpperCase()} に音を入れられませんでした。`;
+    else if (audioFailed) warning = '一部の区間で音を作れず、その間は無音になっています。';
+  }
+  return {
+    blob,
+    mimeType,
+    ext: picked.ext,
+    warning,
+    note,
+    dropped: realtime ? Math.max(0, totalFrames - packets) : 0,
+  };
+}
+
+// ---------- コマを順に描く（書き出しと連番画像で共通） ----------
+
+interface FrameRenderer {
+  /** コマ i（タイムラインの i / fps 秒）を ctx に描く。`frameIndexes` の順に呼ぶ。 */
+  draw(i: number): Promise<void>;
+  /** 描き終えたコマの次を、先にデコードし始める（エンコードなどを待つあいだに）。 */
+  prefetch(): void;
+  dispose(): void;
+}
+
+/**
+ * 素材のコマを 1 枚ずつ正確に取り出して、合成して描く（実時間の再生に頼らないので、コマ落ちしない）。
+ * `frameIndexes` は描くコマの番号（昇順）。動画の書き出しは全部、連番画像は範囲・間引いた番号を渡す。
+ */
+function createFrameRenderer(sequence: Sequence, fps: number, frameIndexes: number[], ctx: CanvasRenderingContext2D): FrameRenderer {
   // クリップごとに、必要なフレームの素材内時刻をあらかじめ並べておく。
   // 昇順に並んでいれば mediabunny 側がデコードを 1 パスで済ませてくれる。
   interface ClipStream {
@@ -828,7 +932,7 @@ async function runPass(options: FrameExportOptions, fast: boolean): Promise<Fram
   }
   const streams = new Map<string, ClipStream>();
 
-  for (let i = 0; i < totalFrames; i += 1) {
+  for (const i of frameIndexes) {
     const time = i / fps;
     for (const clip of visibleVideoClips(sequence, time)) {
       if (!clip.mediaId) continue;
@@ -957,52 +1061,14 @@ async function runPass(options: FrameExportOptions, fast: boolean): Promise<Fram
     inputs.clear();
   });
 
-  let audioFailed = false;
-  try {
-    await output.start();
 
-    const mixLength = mixer?.length ?? 0;
-    let audioSamplesSent = 0;
-    const chunkSamples = Math.round(AUDIO_CHUNK_SECONDS * SAMPLE_RATE);
-    const segmentSamples = Math.round((options.audioSegmentSeconds ?? AUDIO_SEGMENT_SECONDS) * SAMPLE_RATE);
-    /** いま流し込んでいる区間（それより前は捨てる）。 */
-    let segment: { from: number; buffer: AudioBuffer } | null = wholeMix ? { from: 0, buffer: wholeMix } : null;
-
-    const segmentAt = async (sample: number) => {
-      if (segment && sample >= segment.from && sample < segment.from + segment.buffer.length) return segment;
-      const count = Math.min(segmentSamples, mixLength - sample);
-      let buffer: AudioBuffer;
-      try {
-        buffer = await (mixer as AudioMixer).renderSegment(sample, count);
-      } catch {
-        // この区間の音だけ作れなかった。映像は書き出し続け、無音で埋めて、最後に知らせる。
-        audioFailed = true;
-        buffer = new AudioBuffer({ length: count, numberOfChannels: CHANNELS, sampleRate: SAMPLE_RATE });
-      }
-      segment = { from: sample, buffer };
-      return segment;
-    };
-
-    const pushAudioUpTo = async (seconds: number) => {
-      if (!mixer || !audioSource) return;
-      const wanted = Math.min(mixLength, Math.ceil(seconds * SAMPLE_RATE));
-      while (audioSamplesSent < wanted) {
-        const current = await segmentAt(audioSamplesSent);
-        const inSegment = current.from + current.buffer.length - audioSamplesSent;
-        const count = Math.min(chunkSamples, mixLength - audioSamplesSent, inSegment);
-        if (count <= 0) break;
-        await audioSource.add(sliceAudio(current.buffer, audioSamplesSent - current.from, count));
-        audioSamplesSent += count;
-      }
-    };
-
-    for (let i = 0; i < totalFrames; i += 1) {
-      if (isCancelled()) throw new Error('書き出しを中止しました');
+  let advanced: ClipStream[] = [];
+  return {
+    async draw(i: number) {
       const time = i / fps;
-
       // このフレームで要る素材フレームを取り出す。取り出せるまで待つので、
       // 端末が遅くても「間に合わなかった」コマは発生しない。
-      const advanced: ClipStream[] = [];
+      advanced = [];
       for (const stream of streams.values()) {
         if (stream.frames[stream.cursor] !== i) continue;
         stream.cursor += 1;
@@ -1019,8 +1085,9 @@ async function runPass(options: FrameExportOptions, fast: boolean): Promise<Fram
         if (stream.cursor >= stream.frames.length) closeStream(stream);
         else advanced.push(stream);
       }
-
       renderFrame(ctx, sequence, time, sources, { guides: false, selectedIds: [] });
+    },
+    prefetch() {
       // 次のコマのデコードを、エンコードを待つあいだに先に進めておく（描画は済んだので、キャンバスを渡してよい）。
       // デコードとエンコードを直列に待つと、どちらかが必ず遊んでしまう。
       for (const stream of advanced) {
@@ -1028,44 +1095,81 @@ async function runPass(options: FrameExportOptions, fast: boolean): Promise<Fram
           ?.next()
           .catch(() => ({ done: true, value: undefined }) as IteratorResult<WrappedCanvas | null, void>);
       }
-      await videoSource.add(time, 1 / fps);
-      // 映像より少し先まで音を流し込んでおく（多重化のバッファを膨らませないため）。
-      await pushAudioUpTo(time + AUDIO_CHUNK_SECONDS * 2);
+    },
+    dispose() {
+      cleanup.forEach((fn) => fn());
+    },
+  };
+}
 
-      onProgress((i + 1) / totalFrames);
+// ---------- 連番の画像 ----------
+
+/** 一度に書き出せる枚数の上限（それ以上は、範囲を短くするか間隔をあけてもらう。メモリに全部を持つため）。 */
+export const IMAGE_SEQUENCE_LIMIT = 3000;
+
+/** 書き出すコマの番号（from〜to 秒、every コマおき）。 */
+export function sequenceFrameIndexes(from: number, to: number, fps: number, every: number): number[] {
+  const first = Math.max(0, Math.round(from * fps));
+  // 動画の書き出し（コマ数 = round(長さ × fps)）と同じ数え方にする。
+  const last = Math.max(first, Math.round(to * fps) - 1);
+  const step = Math.max(1, Math.round(every));
+  const out: number[] = [];
+  for (let i = first; i <= last; i += step) out.push(i);
+  return out;
+}
+
+export interface ImageSequenceOptions {
+  /** 書き出す大きさを反映済みのシーケンス。 */
+  sequence: Sequence;
+  fps: number;
+  /** 範囲（秒）。 */
+  from: number;
+  to: number;
+  /** 何コマおきか（1 = 全部のコマ、fps = 1 秒に 1 枚）。 */
+  every: number;
+  format: 'png' | 'jpeg';
+  onProgress: (ratio: number) => void;
+  isCancelled: () => boolean;
+}
+
+/**
+ * 連番の画像を、1 つの ZIP にまとめる（別のソフトで仕上げる・コマを選んで使うとき用）。
+ * コマは動画の書き出しと同じく 1 枚ずつ正確に取り出して描く。名前は frame_000001.png から順に。
+ */
+export async function exportImageSequence(options: ImageSequenceOptions): Promise<{ blob: Blob; count: number }> {
+  const { sequence, fps, onProgress, isCancelled } = options;
+  if (!isFrameExportSupported()) throw new Error('この環境では、連番の画像を書き出せません');
+  const indexes = sequenceFrameIndexes(options.from, options.to, fps, options.every);
+  if (indexes.length === 0) throw new Error('書き出すコマがありません');
+  if (indexes.length > IMAGE_SEQUENCE_LIMIT) {
+    throw new Error(`${indexes.length} 枚になります（${IMAGE_SEQUENCE_LIMIT} 枚まで）。範囲を短くするか、間隔をあけてください`);
+  }
+  await document.fonts?.ready?.catch?.(() => undefined);
+  const canvas = document.createElement('canvas');
+  canvas.width = sequence.width;
+  canvas.height = sequence.height;
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) throw new Error('キャンバスを初期化できませんでした');
+  const renderer = createFrameRenderer(sequence, fps, indexes, ctx);
+  const zip = new ZipWriter();
+  const mime = options.format === 'png' ? 'image/png' : 'image/jpeg';
+  const ext = options.format === 'png' ? 'png' : 'jpg';
+  try {
+    for (let n = 0; n < indexes.length; n += 1) {
+      if (isCancelled()) throw new Error('書き出しを中止しました');
+      await renderer.draw(indexes[n]);
+      renderer.prefetch();
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, mime, 0.92));
+      if (!blob) throw new Error('画像を作れませんでした');
+      zip.add(`frame_${String(n + 1).padStart(6, '0')}.${ext}`, new Uint8Array(await blob.arrayBuffer()));
+      onProgress((n + 1) / indexes.length);
     }
-
-    await pushAudioUpTo(Number.POSITIVE_INFINITY);
-    await output.finalize();
-  } catch (error) {
-    if (output.state === 'started' || output.state === 'pending') await output.cancel().catch(() => undefined);
-    await sink.discard();
-    throw error;
   } finally {
-    cleanup.forEach((fn) => fn());
-    mixer?.dispose();
-    // 書き出し用のキャンバスの領域を返す（iOS の WebKit は、たまると新しいキャンバスを作れなくなる）。
+    renderer.dispose();
     canvas.width = 0;
     canvas.height = 0;
   }
-
-  const mimeType = await output.getMimeType();
-  const blob = await sink.finish(mimeType);
-  // 音のあるプロジェクトなのに音を載せられなかった場合は、黙って無音の動画を渡さない。
-  let warning: string | undefined;
-  if (soundingClips(sequence) > 0) {
-    if (!mixer) warning = '素材から音を取り出せなかったため、音の入っていない動画になりました。';
-    else if (!picked.audioCodec) warning = `この環境では ${picked.ext.toUpperCase()} に音を入れられませんでした。`;
-    else if (audioFailed) warning = '一部の区間で音を作れず、その間は無音になっています。';
-  }
-  return {
-    blob,
-    mimeType,
-    ext: picked.ext,
-    warning,
-    note,
-    dropped: realtime ? Math.max(0, totalFrames - packets) : 0,
-  };
+  return { blob: zip.finish(), count: indexes.length };
 }
 
 // ---------- 音だけ書き出す ----------

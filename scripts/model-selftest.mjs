@@ -2246,6 +2246,31 @@ eq('空文字', wrap('', 10), ['']);
   eq('名前に種類と日時', [R.recordingName('camera', 'mp4', new Date(2026, 10, 28, 9, 5, 7)), R.recordingName('screen', 'webm', new Date(2026, 0, 2, 3, 4, 5))], ['カメラ録画_20261128-090507.mp4', '画面録画_20260102-030405.webm']);
 }
 
+{
+  // 連番の画像: ZIP（格納だけ）と、書き出すコマの番号
+  const Z = await import('../src/engine/zip.ts');
+  eq('CRC32（"123456789" → CBF43926）', Z.crc32(new TextEncoder().encode('123456789')).toString(16), 'cbf43926');
+  const zip = new Z.ZipWriter(new Date(2026, 11, 3, 9, 8, 10));
+  zip.add('a.txt', new Uint8Array(new TextEncoder().encode('hello')));
+  zip.add('b/c.bin', new Uint8Array([1, 2, 3]));
+  const bytes = new Uint8Array(await zip.finish().arrayBuffer());
+  const v = new DataView(bytes.buffer);
+  const end = bytes.length - 22;
+  eq('ZIP: 先頭は PK0304・終わりの目次に 2 件・目次の位置', [v.getUint32(0, true).toString(16), v.getUint32(end, true).toString(16), v.getUint16(end + 10, true), v.getUint32(end + 16, true)], ['4034b50', '6054b50', 2, 30 + 5 + 5 + 30 + 7 + 3]);
+  check('ZIP: 中身はそのまま（格納）', new TextDecoder().decode(bytes.slice(30 + 5, 30 + 5 + 5)) === 'hello');
+  let threw = false;
+  try { zip.add('日本語.png', new Uint8Array(1)); } catch { threw = true; }
+  check('ZIP: 名前は英数字だけ（日本語は断る）', threw);
+  let X = null;
+  try { X = await import('../src/engine/offline-export.ts'); } catch (e) { X = { error: e }; }
+  if (X.sequenceFrameIndexes) {
+    eq('全部のコマ（0〜0.2 秒・30fps）', X.sequenceFrameIndexes(0, 0.2, 30, 1), [0, 1, 2, 3, 4, 5]);
+    eq('1 秒に 1 枚（0〜4 秒）', X.sequenceFrameIndexes(0, 4, 30, 30), [0, 30, 60, 90]);
+    eq('範囲（1.5〜2.6 秒・1 秒に 1 枚）', X.sequenceFrameIndexes(1.5, 2.6, 30, 30), [45, 75]);
+    eq('長さの端数は動画の書き出しと同じに数える（4.01 秒 → 120 コマ）', X.sequenceFrameIndexes(0, 4.01, 30, 1).length, 120);
+  } else check('offline-export を読み込める（連番）', false, String(X.error).slice(0, 200));
+}
+
 let failed = 0;
 for (const r of results) {
   if (!r.ok) failed += 1;

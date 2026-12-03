@@ -5308,3 +5308,11 @@ input[type='radio'] {
   font-variant-numeric: tabular-nums;
 }
 
+/* 書き出しの「連番の画像」 */
+.seq-export {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
