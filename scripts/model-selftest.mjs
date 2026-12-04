@@ -2271,6 +2271,40 @@ eq('空文字', wrap('', 10), ['']);
   } else check('offline-export を読み込める（連番）', false, String(X.error).slice(0, 200));
 }
 
+{
+  // チャットで編集を頼む: 計画を当てる（おかしな手は飛ばす）・タイムラインの要約・返事の読み取り
+  const C = await import('../src/model/chatEdit.ts');
+  const F = await import('../src/model/factory.ts');
+  const empty = { start: null, end: null, time: null, clip_ids: null, clip_id: null, ripple: null, text: null, duration: null, font_size: null, color: null, volume: null, speed: null, scale: null, x: null, y: null, muted: null };
+  const op = (o) => ({ ...empty, ...o });
+  let seq = F.createSequence();
+  const v1 = seq.tracks.find((t) => t.name === 'V1');
+  const a1 = seq.tracks.find((t) => t.name === 'A1');
+  const t1 = seq.tracks.find((t) => t.name === 'T1');
+  const vid = { ...F.baseClip('video', v1.id), id: 'v', start: 0, duration: 10, mediaId: 'm', linkId: 'L', volume: 1 };
+  const aud = { ...F.baseClip('audio', a1.id), id: 'a', start: 0, duration: 10, mediaId: 'm', linkId: 'L', volume: 1 };
+  const cap = { ...F.textClip(t1.id, 2, 3, { content: '字幕' }), id: 't' };
+  seq = { ...seq, clips: [vid, aud, cap] };
+  const r1 = C.applyPlan(seq, [op({ op: 'cut_range', start: 0, end: 3 })]);
+  eq('頭の 3 秒を切る: 映像と音は 7 秒に、字幕は前へ', [r1.done, r1.sequence.clips.find((c) => c.kind === 'video').duration, r1.sequence.clips.find((c) => c.kind === 'audio').duration], [1, 7, 7]);
+  const r2 = C.applyPlan(seq, [op({ op: 'edit_text', clip_id: 't', font_size: 96, color: '#ffcc00' }), op({ op: 'edit_clip', clip_id: 'v', volume: 0.5, speed: 2 })]);
+  const by = (s, id) => s.clips.find((c) => c.id === id);
+  eq('字幕を大きく・黄色に', [by(r2.sequence, 't').text.fontSize, by(r2.sequence, 't').text.color], [96, '#ffcc00']);
+  eq('つないだ動画の音量は音の側へ、速度は両方へ（長さも半分）', [by(r2.sequence, 'a').volume, by(r2.sequence, 'v').volume, by(r2.sequence, 'v').duration, by(r2.sequence, 'a').duration], [0.5, 1, 5, 5]);
+  const r3 = C.applyPlan(seq, [op({ op: 'edit_clip', clip_id: 'nope', volume: 2 }), op({ op: 'cut_range', start: 5, end: 5 }), op({ op: 'add_text', text: '登録してね', start: 7, duration: 3, font_size: 9999 })]);
+  eq('おかしな手（無い id・空の範囲）は飛ばして、理由を返す', [r3.done, r3.skipped.length], [1, 2]);
+  check('足したテロップの大きさは範囲に収める', r3.sequence.clips.some((c) => c.kind === 'text' && c.text.content === '登録してね' && c.text.fontSize === 400));
+  const r4 = C.applyPlan(seq, [op({ op: 'edit_clip', clip_id: 'v', volume: 5, speed: 100, x: -9 })]);
+  eq('値は範囲に収める（音量 2・速度 4・左右 -1）', [by(r4.sequence, 'a').volume, by(r4.sequence, 'v').speed, by(r4.sequence, 'v').x], [2, 4, -1]);
+  const summary = JSON.parse(C.timelineSummary(seq, 1.234, ['t'], () => '配信.mp4'));
+  eq('要約: 長さ・再生位置・クリップ（字幕の文字・名前・選択）', [summary.length, summary.playhead, summary.clips.length, summary.clips.find((c) => c.id === 't').text, summary.clips.find((c) => c.id === 't').selected, summary.clips.find((c) => c.id === 'v').name], [10, 1.23, 3, '字幕', true, '配信.mp4']);
+  eq('返事を計画として読む', C.parsePlan('{"reply":"切ります","operations":[]}').reply, '切ります');
+  let bad = false;
+  try { C.parsePlan('{"reply":1}'); } catch { bad = true; }
+  check('形の違う返事は断る', bad);
+  check('計画の形（構造化出力）: 全部の項目が必須・余計な項目なし', C.PLAN_SCHEMA.properties.operations.items.required.length === Object.keys(C.PLAN_SCHEMA.properties.operations.items.properties).length && C.PLAN_SCHEMA.properties.operations.items.additionalProperties === false);
+}
+
 let failed = 0;
 for (const r of results) {
   if (!r.ok) failed += 1;

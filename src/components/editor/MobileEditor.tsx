@@ -8,6 +8,7 @@ import { MediaPanel } from './MediaPanel';
 import { MultiTimeline } from './MultiTimeline';
 import { PreviewStage } from './PreviewStage';
 import { Icon } from '../Icon';
+import { ChatEditDialog } from './ChatEditDialog';
 import { GettingStarted } from './GettingStarted';
 import { toast } from '../Toast';
 import { thumbStyle } from '../ui';
@@ -39,6 +40,7 @@ export function MobileEditor({
   const { apply, selection, sequence } = useEditor();
   const easy = useApp().settings.uiMode === 'easy';
   const [sheet, setSheet] = useState<Sheet>('timeline');
+  const [chatOpen, setChatOpen] = useState(false);
   const [height, setHeight] = useState(() => Math.round(window.innerHeight * 0.36));
   const collapsedHeight = 42;
   const collapsed = height <= collapsedHeight + 2;
@@ -90,6 +92,7 @@ export function MobileEditor({
 
   return (
     <div className="mobile">
+      {chatOpen && <ChatEditDialog onClose={() => setChatOpen(false)} />}
       <div className="mobile-stage">
         <PreviewStage />
         {easy && <GettingStarted />}
@@ -101,6 +104,9 @@ export function MobileEditor({
         </button>
         <button type="button" onClick={split}>
           <Icon name="scissors" />分割
+        </button>
+        <button type="button" onClick={() => setChatOpen(true)} title="言葉で編集を頼む">
+          AI
         </button>
         <button
           type="button"

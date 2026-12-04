@@ -4,6 +4,7 @@ import { ExportDialog } from '../components/editor/ExportDialog';
 import { MediaPanel, importFiles, removeBuiltInSoundEffects } from '../components/editor/MediaPanel';
 import { ScriptPanel } from '../components/editor/ScriptPanel';
 import { GettingStarted } from '../components/editor/GettingStarted';
+import { ChatEditDialog } from '../components/editor/ChatEditDialog';
 import { MobileEditor } from '../components/editor/MobileEditor';
 import { MultiTimeline } from '../components/editor/MultiTimeline';
 import { useTimelineActions } from '../components/editor/timelineActions';
@@ -126,6 +127,7 @@ function TimelinePanel({
 }) {
   const grip = useDockGrip();
   const hint = useShortcutHint();
+  const [chatOpen, setChatOpen] = useState(false);
   return (
     <section className={`panel timeline-panel${grip?.dragging ? ' dragging' : ''}`}>
       <header
@@ -138,6 +140,9 @@ function TimelinePanel({
         {/* ボタンは右端にまとめる。見出しとの間の余白が、掴むための場所になる。 */}
         <div className="panel-head-tail">
           <div className="panel-actions">
+            <button type="button" onClick={() => setChatOpen(true)} title="「頭の 3 秒を切って」のように、言葉で編集を頼む（自分の Anthropic の API キーを使います）">
+              AI に頼む
+            </button>
             <button type="button" onClick={onAddText} title={`再生位置にテロップを追加${hint('addText')}`}>
               テロップを追加
             </button>
@@ -160,6 +165,7 @@ function TimelinePanel({
         </div>
       </header>
       <MultiTimeline pps={pps} setPps={setPps} onPickTransition={onPickTransition} />
+      {chatOpen && <ChatEditDialog onClose={() => setChatOpen(false)} />}
     </section>
   );
 }

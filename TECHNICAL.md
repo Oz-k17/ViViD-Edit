@@ -296,6 +296,10 @@ whisper は声の無い所を渡されると、黙るのではなく**言葉を�
 
 **素材の読み戻し**（`mediaRegistry.restore`）は、何度呼んでも 1 度だけ読み、読み終わるまで待たせる。以前は読み始めた時点で済んだことにしていたので、読んでいる最中に呼んだ側は空のライブラリを見ていた（効果音を 2 重に入れて、ビンが 16 本になっていた原因）。
 
+### AI に頼む（チャットで編集）
+
+`model/chatEdit.ts`（計画の形・当て方）・`engine/chatEditor.ts`（Claude を呼ぶ）・`ChatEditDialog`。頼みと、タイムラインの要約（クリップの id・種類・段・時刻・名前・テロップの文字・主な値・選択・再生位置の JSON。動画は送らない）を Claude（`claude-opus-5-5`、考える量は `low`）へ送り、**構造化出力**（`output_config.format` の JSON Schema）で「返事＋操作の並び」を返してもらう。操作は決まった 6 種（範囲を消して詰める・分割・クリップを消す・テロップを足す／直す・クリップを直す）だけで、使わない項目は null。道具の呼び出し（tool use）の行き来にしなかったのは、1 回の頼みで計画を見せてから当てたい（勝手に変えない）ため。当てるときは `applyPlan` で id があるか・時刻と値が範囲に収まるかを確かめ、おかしな手は飛ばして理由を出す。全部を 1 回の `apply` で当てるので「元に戻す」1 回で戻る。つないだ動画の音量・消音は音の側へ（インスペクタと同じ）、速度は両方へ。断られたとき（安全のための判定）はサーバー側で別のモデルに任せる（`fallbacks: "default"`、ベータ `server-side-fallback-2026-07-01`）。キーは使う人のもので、localStorage（この端末だけ）に置き、ブラウザから直接送る（SDK の `dangerouslyAllowBrowser`。SDK 1.17 はキーを `Authorization: Bearer` で送る）。iPad のアプリはファイルから開くので配布物は 1 ファイルの組み立てで、SDK も同じファイルに入る（配布物が約 1.19MB → 1.63MB）。
+
 ### 録画（カメラ・画面）
 
 `engine/recorder.ts`・`RecordDialog`。カメラは `getUserMedia`（iPad の Safari と WKWebView でも、iOS 14.3 から使える）、画面は `getDisplayMedia`（パソコンのブラウザだけ。iPad の Safari・WKWebView には無いので、選べないと画面に出す）。収録は MediaRecorder で、MP4（H.264・AAC）が使えれば MP4（Safari・iPad。この試験の Chromium も MP4 で録れた）、無ければ WebM（尺が書かれないので、止めたあと `withWebmDuration` で書き足す）。1 秒ごとに受け取るので、長く録っても 1 塊でメモリに溜めない。止めたら `importFiles` で素材に入れる（ふつうの「追加」と同じ扱い）。前のカメラは、見るときだけ鏡にする（録ったものは反転しない）。閉じるときは必ずカメラとマイクを手放す。iPad のアプリ版は、Package.swift にカメラとマイクの許可（`.camera`・`.microphone`）を足した（無いと WKWebView の `getUserMedia` が断られる）。

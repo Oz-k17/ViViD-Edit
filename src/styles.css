@@ -5316,3 +5316,33 @@ input[type='radio'] {
   margin-top: 6px;
 }
 
+
+/* AI に頼む（ChatEditDialog） */
+.chat-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(560px, calc(100vw - 32px));
+}
+
+.chat-edit textarea,
+.chat-key input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.chat-plan {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-raised);
+}
+
+.chat-plan p {
+  margin: 0 0 6px;
+}
+
+.chat-plan ol {
+  margin: 0 0 8px;
+  padding-left: 20px;
+}

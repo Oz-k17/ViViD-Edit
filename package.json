@@ -80,6 +80,7 @@
     "analysis:sync": "node scripts/analysis-sync.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "lucide-react": "^1.48.0",
     "mediabunny": "^1.55.5",
     "react": "^19.2.0",
