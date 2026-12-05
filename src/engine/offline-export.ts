@@ -72,6 +72,8 @@ export interface FrameExportOptions {
    * 選んだときは、入れ物は方式に合わせる（H.264・H.265・AV1 は MP4、VP9 は WebM）。その端末で使えなければ書き出さずに知らせる。
    */
   videoCodec?: VideoCodecChoice;
+  /** 素材より大きく描く映像を、きれいに拡大する（engine/upscale.ts）。 */
+  upscale?: boolean;
   /** 書き出す音に音量仕上げ（-14 LUFS・-1 dBTP）を当てる（試験的）。 */
   finishAudio?: boolean;
   /** 大きい出力をファイルへ書き始める見込みサイズ（バイト）。試験用に変えられる。 */
@@ -815,7 +817,7 @@ async function runPass(options: FrameExportOptions, fast: boolean): Promise<Fram
   if (audioSource) output.addAudioTrack(audioSource);
 
   const totalIndexes = Array.from({ length: totalFrames }, (_, i) => i);
-  const renderer = createFrameRenderer(sequence, fps, totalIndexes, ctx);
+  const renderer = createFrameRenderer(sequence, fps, totalIndexes, ctx, options.upscale === true);
 
   let audioFailed = false;
   try {
@@ -916,7 +918,13 @@ interface FrameRenderer {
  * 素材のコマを 1 枚ずつ正確に取り出して、合成して描く（実時間の再生に頼らないので、コマ落ちしない）。
  * `frameIndexes` は描くコマの番号（昇順）。動画の書き出しは全部、連番画像は範囲・間引いた番号を渡す。
  */
-function createFrameRenderer(sequence: Sequence, fps: number, frameIndexes: number[], ctx: CanvasRenderingContext2D): FrameRenderer {
+function createFrameRenderer(
+  sequence: Sequence,
+  fps: number,
+  frameIndexes: number[],
+  ctx: CanvasRenderingContext2D,
+  upscale = false,
+): FrameRenderer {
   // クリップごとに、必要なフレームの素材内時刻をあらかじめ並べておく。
   // 昇順に並んでいれば mediabunny 側がデコードを 1 パスで済ませてくれる。
   interface ClipStream {
@@ -1085,7 +1093,7 @@ function createFrameRenderer(sequence: Sequence, fps: number, frameIndexes: numb
         if (stream.cursor >= stream.frames.length) closeStream(stream);
         else advanced.push(stream);
       }
-      renderFrame(ctx, sequence, time, sources, { guides: false, selectedIds: [] });
+      renderFrame(ctx, sequence, time, sources, { guides: false, selectedIds: [], upscale });
     },
     prefetch() {
       // 次のコマのデコードを、エンコードを待つあいだに先に進めておく（描画は済んだので、キャンバスを渡してよい）。
@@ -1128,6 +1136,7 @@ export interface ImageSequenceOptions {
   /** 何コマおきか（1 = 全部のコマ、fps = 1 秒に 1 枚）。 */
   every: number;
   format: 'png' | 'jpeg';
+  upscale?: boolean;
   onProgress: (ratio: number) => void;
   isCancelled: () => boolean;
 }
@@ -1150,7 +1159,7 @@ export async function exportImageSequence(options: ImageSequenceOptions): Promis
   canvas.height = sequence.height;
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) throw new Error('キャンバスを初期化できませんでした');
-  const renderer = createFrameRenderer(sequence, fps, indexes, ctx);
+  const renderer = createFrameRenderer(sequence, fps, indexes, ctx, options.upscale === true);
   const zip = new ZipWriter();
   const mime = options.format === 'png' ? 'image/png' : 'image/jpeg';
   const ext = options.format === 'png' ? 'png' : 'jpg';

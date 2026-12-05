@@ -321,6 +321,8 @@ export interface Settings {
   exportFormat: 'auto' | 'mp4' | 'webm';
   /** 書き出しのファイルの大きさ（画質で決める段か、ビットレートで決めるか）。無ければ「おすすめ」。 */
   exportSize?: 'quality' | 'balanced' | 'small' | 'bitrate';
+  /** 書き出しで、小さい素材をきれいに拡大する（engine/upscale.ts）。 */
+  exportUpscale?: boolean;
   snap: boolean;
   shortcuts: Record<ShortcutAction, string>;
   /** 編集画面のパネル配置。 */

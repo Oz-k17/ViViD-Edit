@@ -2305,6 +2305,15 @@ eq('空文字', wrap('', 10), ['']);
   check('計画の形（構造化出力）: 全部の項目が必須・余計な項目なし', C.PLAN_SCHEMA.properties.operations.items.required.length === Object.keys(C.PLAN_SCHEMA.properties.operations.items.properties).length && C.PLAN_SCHEMA.properties.operations.items.additionalProperties === false);
 }
 
+{
+  // 小さい素材をきれいに拡大: 使えないとき・拡大でないときは null（呼び出し側はふつうに描く）
+  const U = await import('../src/engine/upscale.ts');
+  const src = { sx: 0, sy: 0, sw: 540, sh: 960 };
+  check('拡大の差が小さい（1.2 倍未満）ときは使わない', U.upscale({}, src, { width: 540, height: 960 }, 600, 1000) === null);
+  check('大きすぎる（4096 超）ときは使わない', U.upscale({}, src, { width: 540, height: 960 }, 5000, 9000) === null);
+  check('画面の無い所（WebGL2 が無い）では使えない', U.upscaleAvailable() === false && U.upscale({}, src, { width: 540, height: 960 }, 1080, 1920) === null);
+}
+
 let failed = 0;
 for (const r of results) {
   if (!r.ok) failed += 1;

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { canExportM4a, encodableVideoCodecs, exportAudioOnly, exportImageSequence, IMAGE_SEQUENCE_LIMIT, sequenceFrameIndexes, VIDEO_CODEC_LABELS, type VideoCodecChoice } from '../../engine/offline-export';
 import { renderFrame } from '../../engine/renderer';
+import { upscaleAvailable } from '../../engine/upscale';
 import {
   EMBEDDED_SAVE_LIMIT_BYTES,
   estimateExportBytes,
@@ -129,6 +130,9 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const [videoCodec, setVideoCodec] = useState<VideoCodecChoice>('auto');
   const [codecOk, setCodecOk] = useState<Record<Exclude<VideoCodecChoice, 'auto'>, boolean> | null>(null);
   const [extraBusy, setExtraBusy] = useState<string | null>(null);
+  // 小さい素材をきれいに拡大する（書き出しだけ・試験的なので既定は切。WebGL2 が無い端末では選べない）。
+  const sharpOk = useMemo(() => upscaleAvailable(), []);
+  const [sharpen, setSharpen] = useState(settings.exportUpscale ?? false);
   const [m4aOk, setM4aOk] = useState<boolean | null>(null);
   // 連番の画像: 範囲（全体 / In〜Out）・間隔（全部のコマ / 1 秒に 1 枚）・形式。
   const hasRange = markIn !== null && markOut !== null && markOut > markIn;
@@ -258,6 +262,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
         to: seqTo,
         every: seqEvery === 'frame' ? 1 : fps,
         format: seqFormat,
+        upscale: sharpOk && sharpen,
         onProgress: setSeqProgress,
         isCancelled: () => seqCancel.current,
       });
@@ -291,6 +296,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
         guides: false,
         selectedIds: [],
         settleStart: true,
+        upscale: sharpOk && sharpen,
       });
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
       canvas.width = 0;
@@ -359,6 +365,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           videoQuality: videoQualityOf(effectiveSize),
           format,
           videoCodec,
+          upscale: sharpOk && sharpen,
           finishAudio: frameAccurate && finishAudio,
           fast,
           tag: withoutCaption ? 'nosub' : undefined,
@@ -446,7 +453,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           project.name,
           variantSequence(sequence, variant.key),
           player,
-          { aspect, quality, fps, bitrate, videoQuality, format, videoCodec, finishAudio: frameAccurate && finishAudio, fast, tag: variant.tag },
+          { aspect, quality, fps, bitrate, videoQuality, format, videoCodec, upscale: sharpOk && sharpen, finishAudio: frameAccurate && finishAudio, fast, tag: variant.tag },
           setProgress,
         );
         await saveBlob(output.blob, output.filename);
@@ -578,6 +585,21 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
 
         {codecField}
 
+        <Field
+          label="小さい素材をきれいに拡大"
+          hint={sharpOk ? '素材より大きく書き出す映像（720p → 1080p・3 分割の切り抜きなど）の輪郭を立てる（試験的・書き出しが少し遅くなります）' : 'この端末では使えません（GPU で描けないため）'}
+        >
+          <Toggle
+            checked={sharpOk && sharpen}
+            disabled={running || !sharpOk}
+            onChange={(v) => {
+              setSharpen(v);
+              updateSettings({ exportUpscale: v });
+            }}
+            label="輪郭を保って拡大する"
+          />
+        </Field>
+
         <Field label="フレームレート">
           <Segmented
             value={String(fps)}
@@ -626,6 +648,21 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
         </Field>
 
         {codecField}
+
+        <Field
+          label="小さい素材をきれいに拡大"
+          hint={sharpOk ? '素材より大きく書き出す映像（720p → 1080p・3 分割の切り抜きなど）の輪郭を立てる（試験的・書き出しが少し遅くなります）' : 'この端末では使えません（GPU で描けないため）'}
+        >
+          <Toggle
+            checked={sharpOk && sharpen}
+            disabled={running || !sharpOk}
+            onChange={(v) => {
+              setSharpen(v);
+              updateSettings({ exportUpscale: v });
+            }}
+            label="輪郭を保って拡大する"
+          />
+        </Field>
 
         <Field label="フレームレート">
           <Segmented

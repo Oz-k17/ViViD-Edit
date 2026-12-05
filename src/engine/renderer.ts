@@ -22,6 +22,7 @@ import {
   type Track,
 } from '../model/types';
 import { wrapJapanese } from './linebreak';
+import { upscale } from './upscale';
 import { drawCardIcon } from './cardIcons';
 
 export interface Rect {
@@ -53,6 +54,8 @@ export interface RenderOptions {
    * （どこに出たか分からず、文字を直せない）。頭の 1 コマだけなので、少し進めれば動きの途中も見られる。書き出し・再生には掛けない。
    */
   settleStart?: boolean;
+  /** 素材より大きく描く映像を、きれいに拡大する（書き出しだけ。engine/upscale.ts）。 */
+  upscale?: boolean;
 }
 
 /** settleStart で「頭のコマ」とみなす長さ（秒）。60fps の 1 コマより少し短く。 */
@@ -347,6 +350,8 @@ interface DrawContext {
   pixelScale: number;
   /** 範囲指定モード中のクリップ id。 */
   cropTarget?: string | null;
+  /** 素材より大きく描く映像を、きれいに拡大する（書き出しだけ。engine/upscale.ts）。 */
+  upscale?: boolean;
 }
 
 function drawVisualClip(
@@ -424,13 +429,19 @@ function drawVisualClip(
         sh: Math.max(1, clip.crop.sh * size.height),
       };
       const soft = blurRadius > 0 ? softenWithoutFilter(frame, src, dest.w, dest.h, blurRadius) : null;
+      const sharp = !soft && dc.upscale ? upscale(frame as TexImageSource, src, size, dest.w * dc.pixelScale, dest.h * dc.pixelScale) : null;
       if (soft) ctx.drawImage(soft, dest.x, dest.y, dest.w, dest.h);
+      else if (sharp) ctx.drawImage(sharp, dest.x, dest.y, dest.w, dest.h);
       else ctx.drawImage(frame, src.sx, src.sy, src.sw, src.sh, dest.x, dest.y, dest.w, dest.h);
     } else {
       // 範囲指定モード中は、どこを切り抜くか見えないと選べないので必ず全体を描く（place がその大きさ）。
-      const soft =
-        blurRadius > 0 ? softenWithoutFilter(frame, { sx: 0, sy: 0, sw: size.width, sh: size.height }, place.w, place.h, blurRadius) : null;
-      ctx.drawImage(soft ?? frame, place.x, place.y, place.w, place.h);
+      const whole = { sx: 0, sy: 0, sw: size.width, sh: size.height };
+      const soft = blurRadius > 0 ? softenWithoutFilter(frame, whole, place.w, place.h, blurRadius) : null;
+      const sharp =
+        !soft && dc.upscale && dc.cropTarget !== clip.id
+          ? upscale(frame as TexImageSource, whole, size, place.w * dc.pixelScale, place.h * dc.pixelScale)
+          : null;
+      ctx.drawImage(soft ?? sharp ?? frame, place.x, place.y, place.w, place.h);
     }
 
     if (motion && motion.vignette > 0) {
@@ -1114,7 +1125,7 @@ export function renderFrame(
   ctx.fillStyle = sequence.background;
   ctx.fillRect(0, 0, sequence.width, sequence.height);
 
-  const dc: DrawContext = { sequence, sources, pixelScale, cropTarget: options.cropTarget };
+  const dc: DrawContext = { sequence, sources, pixelScale, cropTarget: options.cropTarget, upscale: options.upscale };
   const bounds = new Map<string, Rect>();
   const selected = options.selectedIds ?? [];
 
