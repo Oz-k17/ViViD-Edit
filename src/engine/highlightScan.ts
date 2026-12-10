@@ -5,8 +5,12 @@
  * 2 分ずつ起こしては 1 秒ごとの大きさ（dBFS）だけを残し、起こした音はすぐ手放す。
  * 結果は素材ごとに覚えておく（下書きを作ったあと、別の候補を選び直すときに測り直さない）。
  */
-import { decodeAssetAudioRange } from './offline-export';
+import { assetBlob, decodeAssetAudioRange } from './offline-export';
 import { createLevelAccumulator } from './levelScan';
+import { ScanCancelled, canScanInParallel, scanBlobParallel } from './levelScanParallel';
+import { mediaRegistry } from './media';
+
+export { ScanCancelled };
 
 const CHUNK_SECONDS = 120;
 /** 1 秒ごとの音の大きさ（dBFS）と、高い成分の割合（dB）。 */
@@ -29,7 +33,6 @@ export function cachedScan(mediaId: string): ScanResult | null {
   return cache.get(mediaId) ?? null;
 }
 
-export class ScanCancelled extends Error {}
 
 /** 1 秒ごとの音の大きさ（dBFS）。音の無い秒は -100。 */
 export async function scanLevels(
@@ -50,6 +53,22 @@ export async function scanAudio(
 ): Promise<ScanResult> {
   const hit = cache.get(mediaId);
   if (hit) return hit;
+  // 手元に取り込んだ素材は、下働きを並べて速く調べる（NAS の共有素材は丸ごと読むことになるので、1 本道で必要な所だけ読む）。
+  const asset = mediaRegistry.get(mediaId);
+  if (canScanInParallel() && asset && !asset.src) {
+    const blob = await assetBlob(mediaId);
+    if (blob) {
+      try {
+        const { scan } = await scanBlobParallel(blob, duration, onProgress, cancelled);
+        cache.set(mediaId, scan);
+        return scan;
+      } catch (error) {
+        if (error instanceof ScanCancelled) throw error;
+        // 下働きで起こせなかった。1 本道でやり直す。
+        onProgress(0);
+      }
+    }
+  }
   const acc = createLevelAccumulator(duration);
   const seconds = acc.seconds;
   for (let from = 0; from < seconds; from += CHUNK_SECONDS) {

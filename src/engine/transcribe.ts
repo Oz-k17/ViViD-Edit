@@ -60,8 +60,14 @@ async function exists(url: string): Promise<boolean> {
   }
 }
 
+/** whisper 一式の場所（このページから見た相対）。別のページ（peak/）から使うときは、そこから見た場所に変える。 */
+let whisperDir = WHISPER_DIR;
+export function setWhisperDir(dir: string): void {
+  whisperDir = dir.endsWith('/') ? dir : `${dir}/`;
+}
+
 function baseUrl(): string {
-  return new URL(WHISPER_DIR, document.baseURI).href;
+  return new URL(whisperDir, document.baseURI).href;
 }
 
 export async function checkWhisper(): Promise<WhisperSupport> {

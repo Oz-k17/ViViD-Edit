@@ -32,19 +32,49 @@ export function createLevelAccumulator(seconds: number) {
     add(channels: Float32Array[], sampleRate: number, start: number, from = 0, to = n) {
       if (channels.length === 0) return;
       const length = channels[0].length;
-      for (let i = 0; i < length; i++) {
-        const second = Math.floor(start + i / sampleRate);
-        if (second < from || second >= to || second >= n) continue;
-        let s = 0;
-        let d = 0;
-        for (const ch of channels) {
-          s += ch[i] * ch[i];
-          const diff = i > 0 ? ch[i] - ch[i - 1] : 0;
-          d += diff * diff;
+      const k = channels.length;
+      const secondAt = (i: number) => Math.floor(start + i / sampleRate);
+      // 1 サンプルずつ「何秒目か」を計算すると遅いので、同じ秒に入るサンプルの範囲 [i, j) をまとめて数える。
+      // 中は、チャンネルごとに続けて読む（メモリを順に読むほうが速い）。
+      let i = 0;
+      while (i < length) {
+        const second = secondAt(i);
+        let j = Math.min(length, Math.max(i + 1, Math.ceil((second + 1 - start) * sampleRate)));
+        // 割り算の丸めで 1 つずれることがあるので、境目を確かめて直す。
+        while (j > i + 1 && secondAt(j - 1) > second) j--;
+        while (j < length && secondAt(j) === second) j++;
+        if (second >= from && second < to && second >= 0 && second < n) {
+          let s = 0;
+          let d = 0;
+          for (const ch of channels) {
+            // 隣との差は、断片の頭（i = 0）では 0 とする（前の断片の値は持っていないため）。
+            let prev = i > 0 ? ch[i - 1] : ch[i];
+            for (let x = i; x < j; x++) {
+              const v = ch[x];
+              s += v * v;
+              const diff = v - prev;
+              d += diff * diff;
+              prev = v;
+            }
+          }
+          sum[second] += s / k;
+          high[second] += d / k;
+          count[second] += j - i;
         }
-        sum[second] += s / channels.length;
-        high[second] += d / channels.length;
-        count[second] += 1;
+        i = j;
+      }
+    },
+    /** 積み上げた中身（ほかの入れ物へ移すため。並べて数えたものを 1 つにまとめるのに使う）。 */
+    raw() {
+      return { sum, count, high };
+    },
+    /** ほかの入れ物で数えた中身を足す（同じ秒数のもの）。 */
+    addRaw(part: { sum: Float64Array; count: Float64Array; high: Float64Array }) {
+      const len = Math.min(n, part.sum.length);
+      for (let i = 0; i < len; i++) {
+        sum[i] += part.sum[i];
+        count[i] += part.count[i];
+        high[i] += part.high[i];
       }
     },
     finish(): LevelScan {
