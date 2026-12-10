@@ -246,6 +246,12 @@ export function App() {
               controls
               playsInline
               onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)}
+              onLoadedMetadata={(e) => {
+                // 開いたときの初めの音量と速さ（再生中に手で変えたものが優先）。
+                e.currentTarget.volume = settings.volume / 100;
+                e.currentTarget.playbackRate = settings.playbackRate;
+                e.currentTarget.defaultPlaybackRate = settings.playbackRate;
+              }}
             />
             <div className="pk-row">
               <button type="button" onClick={() => now !== null && setMarkIn(now)}>

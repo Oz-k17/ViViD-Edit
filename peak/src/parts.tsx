@@ -3,7 +3,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Slider, Toggle } from './controls';
-import { METRICS, RANGES, chatAround, countedChat, isLaugh, searchChat, splitWords, type ChatMessage, type Curves, type Peak } from './model';
+import { METRICS, RANGES, chatAround, countedChat, fromPeakHubSettings, isLaugh, searchChat, splitWords, type ChatMessage, type Curves, type Peak } from './model';
 import { peakStore, usePeakSettings } from './store';
 
 const BUCKETS = 500;
@@ -166,9 +166,46 @@ function Words({ label, hint, value, onSave }: { label: string; hint: string; va
 /** 設定（PeakHub の設定画面の「ランキング・解析」「再生」「チャット」と同じ項目）。 */
 export function Settings() {
   const s = usePeakSettings();
+  const [note, setNote] = useState<string | null>(null);
+  const importPeakHub = async (file: File) => {
+    const next = fromPeakHubSettings(await file.text(), peakStore.get());
+    if (!next) {
+      setNote('PeakHub の設定ファイル（data/settings.json）ではないようです。');
+      return;
+    }
+    peakStore.set(next);
+    setNote('PeakHub の設定を読み込みました（解析と再生の項目だけ）。');
+  };
   return (
     <details className="peak-tuning">
       <summary>設定（迷ったら大きく変えない）</summary>
+      <div className="pk-row">
+        <label className="chip pk-file-chip">
+          PeakHub の settings.json を読む
+          <input
+            type="file"
+            accept=".json,application/json"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void importPeakHub(file);
+              e.target.value = '';
+            }}
+          />
+        </label>
+        {note && <span className="muted small">{note}</span>}
+      </div>
+      <div className="peak-weights">
+        <span className="field-label">再生</span>
+        <label className="peak-weight">
+          <span>既定音量</span>
+          <Slider value={s.volume} {...RANGES.volume} step={1} onChange={(volume) => peakStore.set({ volume })} format={(v) => `${v}`} />
+        </label>
+        <label className="peak-weight">
+          <span>既定再生速度</span>
+          <Slider value={s.playbackRate} {...RANGES.playbackRate} step={0.25} onChange={(playbackRate) => peakStore.set({ playbackRate })} format={(v) => `${v}×`} />
+        </label>
+      </div>
       <div className="peak-weights">
         <span className="field-label">ランキング評価の重み付け（0 でその項目を評価から外す）</span>
         {METRICS.map((m) => (

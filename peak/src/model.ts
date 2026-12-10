@@ -12,6 +12,7 @@
  * 5. 点数の山を大きい順に取る。「ピーク統合秒数」より近い山は、大きいほうにまとめる。「ランキング表示数」だけ出す
  *
  * PeakHub のソース（engine.py）は見ていない。細かい所（移動集計の窓の置き方など）は同じとは限らない。
+ * 既定の設定は、PeakHub ver510 の settings.json と同じ（DEFAULT_PEAK_SETTINGS）。
  * 画面にも音の読み込みにも依存しない。
  */
 import type { Cue } from '../../src/model/transcript';
@@ -169,13 +170,9 @@ function includesAny(text: string, list: string[]): boolean {
   return list.some((w) => w.trim() !== '' && lower.includes(w.trim().toLowerCase()));
 }
 
-/** 笑いか。「w」「ｗ」は 2 つ以上続いたときだけ笑いとする（英単語の中の w を拾わない）。 */
+/** 笑いか。笑いキーワードのどれかを含む発言（PeakHub と同じく、文字列が含まれていれば一致）。 */
 export function isLaugh(text: string, laughWords: string[]): boolean {
-  if (/[wｗＷ]{2,}/.test(text)) return true;
-  return includesAny(
-    text,
-    laughWords.filter((w) => !/^[wｗＷ]$/i.test(w.trim())),
-  );
+  return includesAny(text, laughWords);
 }
 
 /** 解析に数える発言（数えない言葉・スタンプだけの発言を外す）。表示と検索は、外さずに全部を使う。 */
@@ -205,22 +202,38 @@ export interface PeakSettings {
   ignoreStampOnly: boolean;
   /** 字幕リアクションの言葉。 */
   reactionWords: string[];
+  /** 既定音量（0〜100）と既定再生速度。下見の動画を開いたときの初めの値。 */
+  volume: number;
+  playbackRate: number;
 }
 
-export const DEFAULT_LAUGH_WORDS = ['草', 'ｗｗ', 'www', '笑', 'わら', 'ワロ', 'lol', 'lmao', 'KEKW', 'LUL', 'OMEGALUL'];
-export const DEFAULT_REACTION_WORDS = ['[笑い]', '[拍手]', '[音楽]', '(笑)', '（笑）', 'えっ', 'えー', 'うわ', 'おお', 'やば', 'すご', 'まじ', 'マジ', 'うそ', 'なんで', 'あはは', 'はは', 'きた', 'よっしゃ', 'やった'];
+/**
+ * 既定値は、PeakHub ver510 の settings.json（使う人から共有してもらったもの）と同じ。
+ * PeakHub の設定ファイルは「設定」から読み込める（fromPeakHubSettings）。
+ */
+export const DEFAULT_LAUGH_WORDS = [
+  '草', '草生える', 'で草', 'は草', '大草原', 'おめ', '笑う', 'やめてね', '神', 'えぇ', '！？', '⁉️', '笑', 'すご', 'ｗ', 'ｗｗ', 'www', 'きた',
+  'すごい', 'ええ', 'まじ', 'がんばれ', 'かわいい', '可愛い', 'かわE', '爆笑', 'おもろ', '8888', '👏', 'おお', '流石', 'おまたせ', 'いいゾ',
+  'やったぜ', 'やりますね', 'ちんぽ',
+];
+export const DEFAULT_NG_WORDS = [
+  'こんにちは', 'こんちは', 'こん', 'おはよう', 'おはよ', 'おやすみ', 'さようなら', 'さよなら', 'お疲れ', 'おつかれ', 'おつかれさま', 'おつ',
+  'おつー', '乙', 'おっつ', 'ばいばい', 'バイバイ', 'またね', '失礼します', 'しょけん', '初見', '待機', 'たいき', 'やっほ',
+];
+export const DEFAULT_REACTION_WORDS = ['[笑い]', '[叫び声]', '[ __ ]', '笑い声', '悲鳴', '草'];
 
-/** 既定値。PeakHub の settings.json は見ていないので、ここは私の決めた値（設定で変えられる）。 */
 export const DEFAULT_PEAK_SETTINGS: PeakSettings = {
-  weights: { chat: 1, laugh: 1, talk: 1, reaction: 1 },
-  windowSeconds: 20,
-  mergeSeconds: 60,
-  offsetSeconds: 10,
-  count: 10,
+  weights: { chat: 1, laugh: 3, talk: 0.5, reaction: 2 },
+  windowSeconds: 60,
+  mergeSeconds: 180,
+  offsetSeconds: 13,
+  count: 15,
   laughWords: DEFAULT_LAUGH_WORDS,
-  ngWords: [],
+  ngWords: DEFAULT_NG_WORDS,
   ignoreStampOnly: true,
   reactionWords: DEFAULT_REACTION_WORDS,
+  volume: 100,
+  playbackRate: 1.5,
 };
 
 export const RANGES = {
@@ -229,6 +242,8 @@ export const RANGES = {
   mergeSeconds: { min: 5, max: 600 },
   offsetSeconds: { min: 0, max: 60 },
   count: { min: 1, max: 50 },
+  volume: { min: 0, max: 100 },
+  playbackRate: { min: 0.25, max: 4 },
 };
 
 const clamp = (v: unknown, range: { min: number; max: number }, fallback: number) =>
@@ -253,10 +268,50 @@ export function sanitizeSettings(raw: unknown): PeakSettings {
     offsetSeconds: Math.round(clamp(o.offsetSeconds, RANGES.offsetSeconds, d.offsetSeconds)),
     count: Math.round(clamp(o.count, RANGES.count, d.count)),
     laughWords: list(o.laughWords, d.laughWords),
-    ngWords: list(o.ngWords, []),
+    ngWords: list(o.ngWords, d.ngWords),
     ignoreStampOnly: typeof o.ignoreStampOnly === 'boolean' ? o.ignoreStampOnly : true,
     reactionWords: list(o.reactionWords, d.reactionWords),
+    volume: Math.round(clamp(o.volume, RANGES.volume, d.volume)),
+    playbackRate: clamp(o.playbackRate, RANGES.playbackRate, d.playbackRate),
   };
+}
+
+/**
+ * PeakHub の settings.json を、ピーク探しの設定にする。読めない項目は、いまの設定のまま。
+ * 使うのは解析と再生の項目だけ（画質・形式・保存先など、ダウンロードの項目は使わない）。
+ * `weights` は手順書の並び（チャット件数・チャット笑い・字幕トーク密度・字幕リアクション）の順とみなす。
+ */
+export function fromPeakHubSettings(raw: unknown, current: PeakSettings): PeakSettings | null {
+  let o: Record<string, unknown>;
+  try {
+    o = (typeof raw === 'string' ? JSON.parse(raw) : raw) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (!o || typeof o !== 'object') return null;
+  // PeakHub の設定らしい項目が 1 つも無ければ、違うファイル。
+  const known = ['chatKeywords', 'ngWords', 'subtitleKeywords', 'weights', 'rankCount', 'mergeSeconds', 'seekOffset', 'graphWindowSeconds'];
+  if (!known.some((k) => k in o)) return null;
+  const w = Array.isArray(o.weights) ? o.weights : [];
+  return sanitizeSettings({
+    ...current,
+    weights: {
+      chat: w[0] ?? current.weights.chat,
+      laugh: w[1] ?? current.weights.laugh,
+      talk: w[2] ?? current.weights.talk,
+      reaction: w[3] ?? current.weights.reaction,
+    },
+    windowSeconds: o.graphWindowSeconds ?? current.windowSeconds,
+    mergeSeconds: o.mergeSeconds ?? current.mergeSeconds,
+    offsetSeconds: o.seekOffset ?? current.offsetSeconds,
+    count: o.rankCount ?? current.count,
+    laughWords: o.chatKeywords ?? current.laughWords,
+    ngWords: o.ngWords ?? current.ngWords,
+    reactionWords: o.subtitleKeywords ?? current.reactionWords,
+    ignoreStampOnly: o.excludeMemberStamps ?? current.ignoreStampOnly,
+    volume: o.volume ?? current.volume,
+    playbackRate: o.speed ?? current.playbackRate,
+  });
 }
 
 /** 改行・読点・カンマで区切った言葉の列にする（同じものは 1 つに）。 */
@@ -374,13 +429,18 @@ export interface Peak {
 export function rankPeaks(curves: Curves, settings: PeakSettings): Peak[] {
   const score = scoreCurve(curves, settings.weights);
   const n = score.length;
-  // 山（両隣より小さくない所）だけを候補にする。平らな所は頭の 1 点にする。
+  // 山（両隣より高い所）だけを候補にする。
+  // 移動集計の幅より短い盛り上がりは、幅いっぱいの平らな頂上になる（窓に盛り上がりが丸ごと入っている間は、合計が変わらない）。
+  // 平らな頂上は、その真ん中を山とする（頭の端を取ると、盛り上がりより幅の半分ほど手前になる）。
   const tops: number[] = [];
-  for (let i = 0; i < n; i++) {
-    if (score[i] <= 0) continue;
+  const same = (a: number, b: number) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a));
+  for (let i = 0; i < n; ) {
+    let j = i;
+    while (j + 1 < n && same(score[j + 1], score[i])) j++;
     const left = i > 0 ? score[i - 1] : -Infinity;
-    const right = i < n - 1 ? score[i + 1] : -Infinity;
-    if (score[i] > left && score[i] >= right) tops.push(i);
+    const right = j < n - 1 ? score[j + 1] : -Infinity;
+    if (score[i] > 0 && score[i] > left && score[i] > right) tops.push(Math.floor((i + j) / 2));
+    i = j + 1;
   }
   tops.sort((a, b) => score[b] - score[a]);
   const chosen: number[] = [];
