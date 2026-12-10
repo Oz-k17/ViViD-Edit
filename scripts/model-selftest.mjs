@@ -2373,6 +2373,28 @@ eq('空文字', wrap('', 10), ['']);
   check('高い音ほど「高い成分の割合」が大きい', hi.finish().bright[0] > lo.finish().bright[0]);
 }
 
+// ---- もっと探す ----
+{
+  const C = await import('../src/model/candidates.ts');
+  const n = 3600;
+  const levels = new Float32Array(n).fill(-30);
+  const loud = new Float32Array(n);
+  const chat = new Float32Array(n);
+  // 2 つの信号が重なる所を 8 か所（強さを少しずつ変える）、音だけの所を 3 か所
+  for (let k = 0; k < 8; k++) for (let i = 0; i < 4; i++) { loud[200 + k * 400 + i] = 2 + k * 0.1; chat[205 + k * 400 + i] = 2; }
+  for (const at of [100, 1500, 3300]) for (let i = 0; i < 6; i++) levels[at + i] = -10;
+  const signals = [{ key: 'loud', strength: loud }, { key: 'chat', strength: chat }];
+  const first = C.candidatePage(levels, signals, { length: 45, count: 5 });
+  check('はじめは 5 件・まだある', first.strong.length === 5 && !first.exhausted);
+  const more = C.candidatePage(levels, signals, { length: 45, count: 10 });
+  check('もっと探すと、前の 5 件はそのままで後ろに足される', more.strong.slice(0, 5).every((c, i) => c.start === first.strong[i].start) && more.strong.length === 8);
+  check('重なる所が尽きたら「これで全部」', more.exhausted && more.weak.length === 0);
+  const withLoud = C.candidatePage(levels, signals, { length: 45, count: 10, withLoud: true });
+  check('頼めば、残りを音の大きさだけの候補で埋める（重なった候補とは重ならない）', withLoud.weak.length === 2 && withLoud.weak.every((w) => w.reason === C.LOUD_ONLY_REASON && !withLoud.strong.some((s) => w.start < s.end && s.start < w.end)), JSON.stringify(withLoud.weak.map((w) => [w.start, w.end])));
+  const all = C.candidatePage(levels, signals, { length: 45, count: 20, withLoud: true });
+  check('音の大きさだけの候補も尽きたら「これで全部」', all.exhausted && all.strong.length + all.weak.length < 20);
+}
+
 let failed = 0;
 for (const r of results) {
   if (!r.ok) failed += 1;

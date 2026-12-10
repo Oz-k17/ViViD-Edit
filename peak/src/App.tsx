@@ -13,7 +13,7 @@ import {
   RATINGS_TO_LEARN,
   applyRatings,
   chatSignal,
-  findCandidates,
+  candidatePage,
   loudSignal,
   parseChatTimes,
   rate,
@@ -24,7 +24,6 @@ import {
   type Rating,
   type Signal,
 } from '../../src/model/candidates';
-import { findHighlights } from '../../src/model/highlights';
 import type { LevelScan } from '../../src/engine/levelScan';
 import { PEAK_HANDOFF_KEY, makePeakList, peakListFilename } from '../../src/model/peakList';
 import { parseTranscript } from '../../src/model/transcript';
@@ -35,6 +34,8 @@ import { ScanCancelled, decodeFileRange, durationOf, scanFile } from './scan';
 setWhisperDir('../whisper/');
 
 const LENGTHS = [30, 45, 60];
+/** はじめに出す数と、「もっと探す」で足す数。 */
+const PAGE = 5;
 /** ViViD Edit の「おまかせ下書き」と同じ置き場（既定の使う人のもの）。前に付けた評価をそのまま引き継ぐ。 */
 const RATINGS_KEY = 'vivid.candidateRatings';
 /** 全編を軽いモデルで起こすときの、1 回に渡す長さ（秒）。 */
@@ -91,6 +92,8 @@ export function App() {
   const [scanTime, setScanTime] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [length, setLength] = useState(45);
+  /** いくつまで出すか。「もっと探す」で 5 件ずつ増やす。 */
+  const [count, setCount] = useState(PAGE);
   /** チャットの発言の時刻・文字起こし（どちらも、ファイルを足したときだけ）。 */
   const [chat, setChat] = useState<number[] | null>(null);
   const [cues, setCues] = useState<{ start: number; end?: number; text: string }[] | null>(null);
@@ -124,26 +127,18 @@ export function App() {
   const seconds = scan?.levels.length ?? 0;
   const signalCount = 2 + (chat ? 1 : 0) + (cues ? 1 : 0);
 
-  const candidates = useMemo<RatedCandidate[] | null>(() => {
+  const page = useMemo(() => {
     if (!scan) return null;
     const signals: Signal[] = [loudSignal(scan.levels), voiceSignal(scan.bright, scan.levels)];
     if (chat) signals.push(chatSignal(chat, seconds));
     if (cues) signals.push(wordsSignal(cues, seconds));
-    return applyRatings(findCandidates(scan.levels, signals, { length, count: 5 }), ratings, assetKey);
-  }, [scan, chat, cues, seconds, length, ratings, assetKey]);
-  /** 音の大きさだけで探した候補（重なりが無いとき、頼まれたら出す）。 */
-  const loudCandidates = useMemo<RatedCandidate[] | null>(
-    () =>
-      scan && loudOnly
-        ? applyRatings(
-            findHighlights(scan.levels, { length, count: 5 }).map((h) => ({ ...h, signals: ['loud'], reason: '音が大きくなった（1 つだけ）' })),
-            ratings,
-            assetKey,
-          )
-        : null,
-    [scan, loudOnly, length, ratings, assetKey],
+    return candidatePage(scan.levels, signals, { length, count, withLoud: loudOnly });
+  }, [scan, chat, cues, seconds, length, count, loudOnly]);
+  /** 重なった候補を先に、音の大きさだけの候補をその後ろに（点数の目盛りが違うので混ぜない）。 */
+  const highlights = useMemo<RatedCandidate[] | null>(
+    () => (page ? [...applyRatings(page.strong, ratings, assetKey), ...applyRatings(page.weak, ratings, assetKey)] : null),
+    [page, ratings, assetKey],
   );
-  const highlights = candidates && candidates.length > 0 ? candidates : (loudCandidates ?? candidates);
 
   const pickRecording = async (file: File) => {
     cancelRef.current = true;
@@ -158,6 +153,7 @@ export function App() {
     setFileNote(null);
     setRoughNote(null);
     setLoudOnly(false);
+    setCount(PAGE);
     setSkipped(new Set());
     setSent(null);
     setError(duration > 0 ? null : '長さを読めませんでした。動画か音声のファイルを選んでください。');
@@ -447,6 +443,31 @@ export function App() {
                   </li>
                 ))}
               </ol>
+            )}
+            {highlights.length > 0 && page && (
+              <div className="pk-more">
+                {!page.exhausted ? (
+                  <button type="button" className="ghost" onClick={() => setCount((n) => n + PAGE)}>
+                    もっと探す（あと {PAGE} 件）
+                  </button>
+                ) : loudOnly || page.strong.length === 0 ? (
+                  <span className="muted small">これ以上の候補はありません（全部で {highlights.length} 件）。</span>
+                ) : (
+                  <>
+                    <span className="muted small">2 つ以上の信号が重なる所は、これで全部です（{page.strong.length} 件）。</span>
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={() => {
+                        setLoudOnly(true);
+                        setCount((n) => n + PAGE);
+                      }}
+                    >
+                      音の大きさだけの所も足す（信号 1 つ）
+                    </button>
+                  </>
+                )}
+              </div>
             )}
             {highlights.length > 0 && (
               <div className="pk-row">

@@ -2,14 +2,16 @@ import { useMemo, useRef, useState } from 'react';
 import { ScanCancelled, cachedScan, scanAudio } from '../../engine/highlightScan';
 import { formatTime, mediaRegistry } from '../../engine/media';
 import { player } from '../../engine/player';
-import { findCandidates, loudSignal, voiceSignal, type Candidate } from '../../model/candidates';
+import { candidatePage, loudSignal, voiceSignal, type Candidate, type CandidatePage } from '../../model/candidates';
 import { uid } from '../../model/factory';
-import { appendNestRange, findHighlights, keepNestRange, nestAudibleMedia, nestScan } from '../../model/highlights';
+import { appendNestRange, keepNestRange, nestAudibleMedia, nestScan } from '../../model/highlights';
 import type { Clip } from '../../model/types';
 import { useEditor } from '../../store/editor';
 import { ButtonField } from '../ui';
 
 const LENGTHS = [30, 45, 60];
+/** はじめに出す数と、「もっと探す」で足す数。 */
+const PAGE = 5;
 
 /**
  * まとめたクリップ（3 分割など）の中から、見どころを探す。素材の一覧の「おまかせ下書き」と同じ探し方
@@ -26,15 +28,19 @@ export function NestHighlights({ clip }: { clip: Clip }) {
   const cancelRef = useRef(false);
   const ready = media.length > 0 && media.every((id) => cachedScan(id));
 
-  const candidates = useMemo<Candidate[] | null>(() => {
+  /** いくつまで出すか（「もっと探す」で 5 件ずつ増やす）と、音の大きさだけの候補も足すか。 */
+  const [count, setCount] = useState(PAGE);
+  const [withLoud, setWithLoud] = useState(false);
+  const page = useMemo<CandidatePage | null>(() => {
     if (!ready) return null;
     const { levels, bright } = nestScan(clip, (id) => cachedScan(id));
-    const found = findCandidates(levels, [loudSignal(levels), voiceSignal(bright, levels)], { length, count: 5 });
-    if (found.length > 0) return found;
-    // 2 つの信号が重なる所が無いときは、音の大きさだけで探す（理由にそう書く）。
-    return findHighlights(levels, { length, count: 5 }).map((h) => ({ ...h, signals: ['loud' as const], reason: '音が大きくなった（1 つだけ）' }));
+    const signals = [loudSignal(levels), voiceSignal(bright, levels)];
+    const found = candidatePage(levels, signals, { length, count, withLoud });
+    // 2 つの信号が重なる所が 1 つも無いときは、はじめから音の大きさだけで探す（理由にそう書く）。
+    return found.strong.length > 0 || withLoud ? found : candidatePage(levels, signals, { length, count, withLoud: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, clip, length, scannedTick]);
+  }, [ready, clip, length, count, withLoud, scannedTick]);
+  const candidates = page ? [...page.strong, ...page.weak] : null;
 
   if (media.length === 0) return null;
 
@@ -133,6 +139,31 @@ export function NestHighlights({ clip }: { clip: Clip }) {
             </li>
           ))}
         </ol>
+      )}
+      {candidates && candidates.length > 0 && page && (
+        <div className="draft-more">
+          {!page.exhausted ? (
+            <button type="button" className="ghost" onClick={() => setCount((n) => n + PAGE)}>
+              もっと探す（あと {PAGE} 件）
+            </button>
+          ) : page.weak.length > 0 || page.strong.length === 0 ? (
+            <span className="muted small">これ以上の候補はありません（全部で {candidates.length} 件）。</span>
+          ) : (
+            <>
+              <span className="muted small">2 つの信号が重なる所は、これで全部です（{page.strong.length} 件）。</span>
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => {
+                  setWithLoud(true);
+                  setCount((n) => n + PAGE);
+                }}
+              >
+                音の大きさだけの所も足す
+              </button>
+            </>
+          )}
+        </div>
       )}
       {candidates && candidates.length > 0 && (
         <p className="muted small">
