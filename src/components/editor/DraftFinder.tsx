@@ -24,7 +24,7 @@ import {
 } from '../../model/candidates';
 import { parseTranscript } from '../../model/transcript';
 import { scopedKey } from '../../store/profile';
-import { applyDraftExtensions, draftExtensions, useDraftExtensionsVersion, type DraftContext } from './draftExtensions';
+import { PEAK_HANDOFF_KEY, matchesRecording, parsePeakList, type PeakList } from '../../model/peakList';
 import { WHISPER_MODELS, checkWhisper, toMono16k, transcribe, type WhisperSupport } from '../../engine/transcribe';
 import { saveBlob } from '../../engine/exporter';
 import { tempoOptions, type TimeRange } from '../../model/tempo';
@@ -67,6 +67,22 @@ function saveRatings(ratings: Rating[]) {
   }
 }
 
+/** ピーク探し（別のページ）から、この端末の置き場経由で届いている候補リスト。無ければ null。 */
+function handedOffList(): PeakList | null {
+  try {
+    return parsePeakList(localStorage.getItem(PEAK_HANDOFF_KEY) ?? '');
+  } catch {
+    return null;
+  }
+}
+
+/** 候補リストの 1 件を、下書きの候補の形にする（音で測った値は無いので 0）。 */
+function fromPeakList(list: PeakList): RatedCandidate[] {
+  return [...list.items]
+    .sort((a, b) => b.score - a.score)
+    .map((item) => ({ ...item, lift: 0, talk: 0, signals: [], rated: null }));
+}
+
 /**
  * おまかせ下書き。長い録画から見どころの候補を出し、選んだものを下書きにする（model/highlights.ts）。
  * 見どころは音だけで探すので、文字起こしが無くても（iPad でも）使える。
@@ -79,8 +95,6 @@ export function DraftFinder({ asset }: { asset: MediaAsset }) {
   const levels = scanned?.levels ?? null;
   /** チャットの発言の時刻・文字起こし（どちらも、ファイルを足したときだけ）。 */
   const [chat, setChat] = useState<number[] | null>(null);
-  /** チャットのファイルの中身（差し込みの部品が、本文まで読むのに使う）。 */
-  const [chatText, setChatText] = useState<string | null>(null);
   const [cues, setCues] = useState<{ start: number; end?: number; text: string }[] | null>(null);
   const [fileNote, setFileNote] = useState<string | null>(null);
   /** 重なりが見つからないとき、音の大きさだけで探すか。 */
@@ -153,24 +167,13 @@ export function DraftFinder({ asset }: { asset: MediaAsset }) {
   const kitTemplate = kits[kits.length - 1];
   const kit = kitTemplate?.kind === 'kit' ? kitTemplate.kit : null;
   const signalCount = 2 + (chat ? 1 : 0) + (cues ? 1 : 0);
-  const extensionsVersion = useDraftExtensionsVersion();
-  const draftContext: DraftContext = { assetId: asset.id, seconds: scanned?.levels.length ?? 0, chatText };
-  /** 差し込みの部品が「候補の数」を決めていれば、それを使う（無ければ 5）。 */
-  const candidateCount = draftExtensions().reduce((n, e) => e.candidateCount?.() ?? n, 5);
-  const usedSignals = useRef<Signal[]>([]);
-  /** 下見の動画の再生位置を聞いている差し込みの部品。 */
-  const timeListeners = useRef(new Set<(time: number) => void>());
   const candidates = useMemo<RatedCandidate[] | null>(() => {
     if (!scanned) return null;
     const signals: Signal[] = [loudSignal(scanned.levels), voiceSignal(scanned.bright, scanned.levels)];
     if (chat) signals.push(chatSignal(chat, scanned.levels.length));
     if (cues) signals.push(wordsSignal(cues, scanned.levels.length));
-    // 差し込みの部品（draftExtensions.ts）が、信号を足したり重みを掛けたりする。何も無ければそのまま。
-    const finalSignals = applyDraftExtensions(signals, draftContext);
-    usedSignals.current = finalSignals;
-    return applyRatings(findCandidates(scanned.levels, finalSignals, { length, count: candidateCount }), ratings, assetKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scanned, chat, cues, length, ratings, assetKey, chatText, extensionsVersion]);
+    return applyRatings(findCandidates(scanned.levels, signals, { length, count: 5 }), ratings, assetKey);
+  }, [scanned, chat, cues, length, ratings, assetKey]);
   /** 音の大きさだけで探した候補（重なりが無いとき、頼まれたら出す）。理由は「音が大きくなった」だけ。 */
   const loudCandidates = useMemo<RatedCandidate[] | null>(
     () =>
@@ -183,7 +186,37 @@ export function DraftFinder({ asset }: { asset: MediaAsset }) {
         : null,
     [levels, loudOnly, length, ratings, assetKey],
   );
-  const highlights = candidates && candidates.length > 0 ? candidates : (loudCandidates ?? candidates);
+  // ピーク探し（別のページ）から届いた候補。同じ録画のものだけを使う。自分で探し直すと、そちらに替わる。
+  const [peakList, setPeakList] = useState<PeakList | null>(() => {
+    const list = handedOffList();
+    return list && matchesRecording(list, asset) ? list : null;
+  });
+  const [peakNote, setPeakNote] = useState<string | null>(null);
+  const received = useMemo(() => (peakList && !levels ? fromPeakList(peakList) : null), [peakList, levels]);
+  // 別のタブでピーク探しから送られてきたら、開いたままでも受け取る。
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== PEAK_HANDOFF_KEY) return;
+      const list = handedOffList();
+      if (list && matchesRecording(list, asset)) setPeakList(list);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [asset]);
+  const readPeakFile = async (file: File) => {
+    const list = parsePeakList(await file.text());
+    if (!list) {
+      setPeakNote('候補リストのファイルではありません（ピーク探しで保存した *_peaks.json を選んでください）。');
+      return;
+    }
+    if (!matchesRecording(list, asset)) {
+      setPeakNote(`別の録画のリストです（「${list.recording.name}」のもの）。その録画を選んでから読んでください。`);
+      return;
+    }
+    setPeakNote(null);
+    setPeakList(list);
+  };
+  const highlights = received ?? (candidates && candidates.length > 0 ? candidates : (loudCandidates ?? candidates));
 
   const setRating = (h: RatedCandidate, good: boolean) => {
     const next = rate(ratings, { asset: assetKey, start: h.start, end: h.end, good, signals: h.signals, at: Date.now() });
@@ -196,7 +229,6 @@ export function DraftFinder({ asset }: { asset: MediaAsset }) {
     if (kind === 'chat') {
       const times = parseChatTimes(text);
       setChat(times.length > 0 ? times : null);
-      setChatText(times.length > 0 ? text : null);
       setFileNote(times.length > 0 ? `チャット ${times.length} 件を読みました。` : 'チャットのファイルを読めませんでした（発言の時刻が見つかりません）。');
     } else {
       const parsed = parseTranscript(text).map((c) => ({ start: c.start, end: c.end, text: c.text }));
@@ -217,12 +249,6 @@ export function DraftFinder({ asset }: { asset: MediaAsset }) {
     } finally {
       setProgress(null);
     }
-  };
-
-  /** 下見の動画を、その秒から再生する（グラフやチャットから飛ぶとき）。1 分ぶん見せる。 */
-  const seek = (time: number) => {
-    const start = Math.max(0, time);
-    preview({ start, end: Math.min(asset.duration, start + 60), peak: start, lift: 0, talk: 0, score: 0 });
   };
 
   const preview = (h: Highlight) => {
@@ -275,6 +301,33 @@ export function DraftFinder({ asset }: { asset: MediaAsset }) {
           </button>
         ))}
       </div>
+      <div className="draft-peak-link">
+        <a href="./peak/index.html" target="_blank" rel="noopener">
+          ピーク探し（別のページ）を開く
+        </a>
+        <label className="chip file-chip">
+          候補リストを読む
+          <input
+            type="file"
+            accept=".json,application/json"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void readPeakFile(file);
+              e.target.value = '';
+            }}
+          />
+        </label>
+      </div>
+      {peakNote && <p className="muted small">{peakNote}</p>}
+      {received && (
+        <p className="draft-received">
+          ピーク探しから届いた候補 {received.length} 件を出しています。
+          <button type="button" className="link-button" onClick={() => setPeakList(null)}>
+            使わない
+          </button>
+        </p>
+      )}
       {progress !== null ? (
         <div className="draft-progress">
           <div className="progress running">
@@ -287,44 +340,12 @@ export function DraftFinder({ asset }: { asset: MediaAsset }) {
         </div>
       ) : (
         !levels && (
-          <button type="button" className="wide" onClick={() => void scan()}>
-            見どころを探す
+          <button type="button" className={received ? 'ghost' : 'wide'} onClick={() => void scan()}>
+            {received ? 'この画面で探し直す' : '見どころを探す'}
           </button>
         )
       )}
       {failed && <p className="muted small">音を読めませんでした。</p>}
-      {levels && asset.kind === 'video' && (
-        <video
-          ref={videoRef}
-          className="draft-preview"
-          src={asset.url}
-          playsInline
-          controls
-          hidden={!previewAt}
-          onTimeUpdate={(e) => {
-            const time = e.currentTarget.currentTime;
-            timeListeners.current.forEach((fn) => fn(time));
-            if (previewAt && time >= previewAt.end) e.currentTarget.pause();
-          }}
-        />
-      )}
-      {/* 差し込みの部品の画面（グラフ・設定・チャットなど）。何も登録されていなければ出ない。 */}
-      {levels &&
-        draftExtensions().map((extension) =>
-          extension.Panel ? (
-            <extension.Panel
-              key={extension.id}
-              {...draftContext}
-              signals={usedSignals.current}
-              candidates={highlights ?? []}
-              seek={seek}
-              onTime={(listener) => {
-                timeListeners.current.add(listener);
-                return () => timeListeners.current.delete(listener);
-              }}
-            />
-          ) : null,
-        )}
       {levels && (
         <div className="draft-signals">
           <span className="muted small">
@@ -420,6 +441,19 @@ export function DraftFinder({ asset }: { asset: MediaAsset }) {
               onChange={setThreeBand}
             />
           )}
+          {asset.kind === 'video' && (
+            <video
+              ref={videoRef}
+              className="draft-preview"
+              src={asset.url}
+              playsInline
+              controls
+              hidden={!previewAt}
+              onTimeUpdate={(e) => {
+                if (previewAt && e.currentTarget.currentTime >= previewAt.end) e.currentTarget.pause();
+              }}
+            />
+          )}
           <ol className="draft-list">
             {highlights.map((h, i) => (
               <li key={`${h.start}-${h.end}`} className={previewAt === h ? 'active' : ''}>
@@ -427,9 +461,11 @@ export function DraftFinder({ asset }: { asset: MediaAsset }) {
                   <span className="draft-time">
                     {formatTime(h.start)} 〜 {formatTime(h.end)}
                   </span>
-                  <span className="muted small">
-                    盛り上がり +{h.lift.toFixed(0)}dB・しゃべり {Math.round(h.talk * 100)}%
-                  </span>
+                  {!received && (
+                    <span className="muted small">
+                      盛り上がり +{h.lift.toFixed(0)}dB・しゃべり {Math.round(h.talk * 100)}%
+                    </span>
+                  )}
                 </div>
                 <div className="draft-reason">
                   <span className="draft-why">理由: {h.reason}</span>

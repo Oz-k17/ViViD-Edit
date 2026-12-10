@@ -56,6 +56,19 @@ if (existsSync(labDist)) {
   console.log('ラボのビルドが無いので docs/lab は作りませんでした（`npm run lab:build` で作れます）。');
 }
 
+// ピーク探し（peak/）。ViViD Edit とは別のページとして、両方の配り先の peak/ に置く。
+// iPad アプリも同じ置き場のファイルを読めるので、アプリの中から開ける。
+const peakDist = path.join(root, 'peak', 'dist');
+if (existsSync(peakDist)) {
+  for (const target of targets) {
+    const peakTarget = path.join(target, 'peak');
+    await cp(peakDist, peakTarget, { recursive: true });
+    console.log(`同梱しました: ${path.relative(root, peakTarget)} (${((await totalBytes(peakTarget)) / 1024).toFixed(0)} KB)`);
+  }
+} else {
+  console.log('ピーク探しのビルドが無いので peak/ は作りませんでした（`npm run peak:build` で作れます）。');
+}
+
 // 文字起こし（whisper）の駆け出し部分だけ。
 // transformers.js とモデルは配らない。押されたときに取りに行く
 //（手元に置きたい場合は `npm run whisper:pack`）。

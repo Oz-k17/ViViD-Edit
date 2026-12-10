@@ -2,10 +2,10 @@
  * ピーク探しの設定の保存（この端末の中だけ）と、変わったことの知らせ。
  */
 import { useSyncExternalStore } from 'react';
-import { scopedKey } from '../store/profile';
 import { DEFAULT_PEAK_SETTINGS, sanitizeSettings, type PeakSettings } from './model';
 
-const KEY = scopedKey('vivid.peakSettings');
+/** ピーク探しは ViViD Edit の「使う人」を知らないので、置き場は 1 つ。 */
+const KEY = 'vivid.peakSettings';
 
 function read(): PeakSettings {
   try {
@@ -30,7 +30,7 @@ export const peakStore = {
     }
     listeners.forEach((fn) => fn());
   },
-  reset: () => peakStore.set({ ...DEFAULT_PEAK_SETTINGS, weights: {} }),
+  reset: () => peakStore.set(DEFAULT_PEAK_SETTINGS),
   subscribe: (fn: () => void) => {
     listeners.add(fn);
     return () => {
