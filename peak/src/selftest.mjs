@@ -1,9 +1,9 @@
 /**
- * ピーク探し（src/peak/）の計算を、ブラウザ無しで確かめる。
+ * ピーク探し（peak/）の計算を、ブラウザ無しで確かめる。
  *
  *   npm run test:peak
  *
- * 本体の selftest（scripts/model-selftest.mjs）とは分けてある。このフォルダを消せば、これも一緒に消える。
+ * 本体の selftest（scripts/model-selftest.mjs）とは分けてある。
  */
 const P = await import('./model.ts');
 

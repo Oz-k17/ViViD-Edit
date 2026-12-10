@@ -6,10 +6,10 @@
  * - グラフに描く線を作る
  * - グラフを押した所の近くで、盛り上がりの始まりを探す
  *
- * この部品（src/peak/）は ViViD Edit から切り離せるように作ってある（README.md）。
- * 本体から借りるのは、信号の型と数え方（model/candidates.ts）だけ。
+ * ピーク探しのアプリ（peak/）の計算。ViViD Edit の本体からは使われない（README.md）。
+ * 本体から借りるのは、信号の型と数え方（src/model/candidates.ts）だけ。
  */
-import { countSignal, type Signal, type SignalKey } from '../model/candidates';
+import { countSignal, type Signal, type SignalKey } from '../../src/model/candidates';
 
 /** 1 つの信号が点数に効く上限。model/candidates.ts と同じ値。 */
 const STRENGTH_CAP = 3;

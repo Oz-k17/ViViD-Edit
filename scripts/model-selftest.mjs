@@ -2328,6 +2328,49 @@ eq('空文字', wrap('', 10), ['']);
   eq('差の平均', K.frameDifference([0, 10, 20], [10, 10, 0]), 10);
 }
 
+// ---- 候補リスト（ピーク探し → ViViD Edit の受け渡し） ----
+{
+  const L = await import('../src/model/peakList.ts');
+  const list = L.makePeakList({ name: 'rec.mp4', duration: 10800.456 }, [
+    { start: 100.123, end: 145, peak: 130, reason: '音が大きくなった ＋ チャットで笑い', score: 4.567 },
+    { start: 300, end: 290, peak: 295, reason: '逆さま', score: 1 },
+  ], 1000);
+  check('作ったリストは、自分で読める', JSON.stringify(L.parsePeakList(JSON.stringify(list))) === JSON.stringify(list));
+  check('終わりが頭より前のものは入れない', list.items.length === 1 && list.items[0].start === 100.12);
+  check('同じ録画とみなす（名前が同じで、長さの差が 2 秒以内）', L.matchesRecording(list, { name: 'rec.mp4', duration: 10801.9 }));
+  check('名前が違えば別の録画', !L.matchesRecording(list, { name: 'other.mp4', duration: 10800.456 }));
+  check('長さが 2 秒より違えば別の録画', !L.matchesRecording(list, { name: 'rec.mp4', duration: 10790 }));
+  check('違う形のものは読まない', L.parsePeakList({ kind: 'x', version: 1 }) === null && L.parsePeakList('{壊れた') === null && L.parsePeakList(null) === null);
+  check('新しすぎる版は読まない（知らない形を読み違えない）', L.parsePeakList({ ...list, version: L.PEAK_LIST_VERSION + 1 }) === null);
+  const messy = L.parsePeakList({ ...list, items: [{ start: 1, end: 5 }, { start: 'a', end: 3 }, { start: 9000, end: 99999, reason: 'x'.repeat(500) }] });
+  check('壊れた候補は捨て、足りない所は埋め、録画の長さで切る', messy.items.length === 2 && messy.items[0].peak === 1 && messy.items[0].reason === '' && messy.items[1].end === 10800.46 && messy.items[1].reason.length === 200);
+  eq('ファイル名', L.peakListFilename('配信 2026/12/10: 雑談.mp4'), '配信_2026_12_10_雑談_peaks.json');
+}
+
+// ---- 音の大きさを秒ごとに積み上げる（本体とピーク探しで共通） ----
+{
+  const { createLevelAccumulator } = await import('../src/engine/levelScan.ts');
+  const rate = 100;
+  const acc = createLevelAccumulator(3.7);
+  check('秒の数は切り捨て', acc.seconds === 3);
+  const loud = new Float32Array(rate).fill(0.5);
+  const quiet = new Float32Array(rate).fill(0.05);
+  acc.add([loud], rate, 0);
+  acc.add([quiet], rate, 1);
+  const r = acc.finish();
+  check('大きい秒ほど大きい値（0.5 は約 -6dB）', Math.abs(r.levels[0] - 20 * Math.log10(0.5)) < 0.01 && r.levels[1] < r.levels[0]);
+  check('音の無い秒は -100', r.levels[2] === -100 && r.bright[2] === -100);
+  const acc2 = createLevelAccumulator(3);
+  acc2.add([new Float32Array(3 * rate).fill(0.2)], rate, 0, 1, 2);
+  const r2 = acc2.finish();
+  check('頼んだ範囲の秒だけを数える', r2.levels[0] === -100 && r2.levels[1] > -100 && r2.levels[2] === -100);
+  const hi = createLevelAccumulator(1);
+  hi.add([Float32Array.from({ length: rate }, (_, i) => (i % 2 ? 0.3 : -0.3))], rate, 0);
+  const lo = createLevelAccumulator(1);
+  lo.add([Float32Array.from({ length: rate }, (_, i) => 0.3 * Math.sin(i / 10))], rate, 0);
+  check('高い音ほど「高い成分の割合」が大きい', hi.finish().bright[0] > lo.finish().bright[0]);
+}
+
 let failed = 0;
 for (const r of results) {
   if (!r.ok) failed += 1;

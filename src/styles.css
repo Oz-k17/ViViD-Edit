@@ -5346,3 +5346,25 @@ input[type='radio'] {
   margin: 0 0 8px;
   padding-left: 20px;
 }
+
+/* ---------- おまかせ下書き: ピーク探し（別のページ）とのつなぎ ---------- */
+
+.draft-peak-link {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 12px;
+}
+
+.draft-peak-link a {
+  color: var(--accent);
+}
+
+.draft-received {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(215, 242, 74, 0.1);
+  font-size: 12px;
+}

@@ -1,27 +1,11 @@
 /**
- * ピーク探しの画面。おまかせ下書きの中に差し込まれる（index.ts）。
- *
- * - 反応グラフ: 信号ごとの線と、候補の範囲。押すと、その近くの盛り上がりの始まりから下見を再生する
- * - チャット: 下見の再生位置に合わせて流す。言葉で探して、その発言の所へ飛べる
- * - 選び方の調整: 信号ごとの重み・候補の数・笑いの言葉・数えない言葉
+ * 反応グラフ・チャット・選び方の調整。
+ * （ViViD Edit の中に差し込んでいたころの PeakPanel を、このアプリ用に分けたもの）
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { DraftPanelProps } from '../components/editor/draftExtensions';
-import { signalLabel } from '../model/candidates';
-import { Slider, Toggle } from '../components/ui';
-import {
-  COUNT_RANGE,
-  WEIGHT_RANGE,
-  chatAround,
-  countedChat,
-  isLaugh,
-  riseStart,
-  searchChat,
-  signalCurves,
-  splitWords,
-  type ChatMessage,
-} from './model';
-import { messagesOf } from './chatCache';
+import { signalLabel, type Candidate, type Signal } from '../../src/model/candidates';
+import { Slider, Toggle } from './controls';
+import { COUNT_RANGE, WEIGHT_RANGE, chatAround, countedChat, isLaugh, riseStart, searchChat, signalCurves, splitWords, type ChatMessage } from './model';
 import { peakStore, usePeakSettings } from './store';
 
 /** 線の色（紫は使わない）。知らない信号は灰色。 */
@@ -32,13 +16,13 @@ const COLORS: Record<string, string> = {
   laugh: '#ffd60a',
   words: '#30d158',
 };
-const colorOf = (key: string) => COLORS[key] ?? '#9e9e9e';
+export const colorOf = (key: string) => COLORS[key] ?? '#9e9e9e';
 
-const BUCKETS = 400;
+const BUCKETS = 500;
 const W = 1000;
-const H = 120;
+const H = 140;
 
-function clock(seconds: number): string {
+export function clock(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
@@ -46,25 +30,30 @@ function clock(seconds: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`;
 }
 
-export function PeakPanel(props: DraftPanelProps) {
-  const { seconds, signals, candidates, chatText, seek, onTime } = props;
-  const settings = usePeakSettings();
-  const [now, setNow] = useState<number | null>(null);
+/** 反応グラフ。押すと、その近くの盛り上がりの始まりから再生する。 */
+export function Graph({
+  seconds,
+  signals,
+  candidates,
+  now,
+  seek,
+}: {
+  seconds: number;
+  signals: Signal[];
+  candidates: Candidate[];
+  now: number | null;
+  seek: (time: number) => void;
+}) {
   const [hover, setHover] = useState<number | null>(null);
-  useEffect(() => onTime(setNow), [onTime]);
-
-  const messages = useMemo(() => messagesOf(chatText), [chatText]);
   const curves = useMemo(() => signalCurves(signals, BUCKETS), [signals]);
   const toX = (t: number) => (seconds > 0 ? (t / seconds) * W : 0);
-
-  const pick = (event: React.MouseEvent<SVGSVGElement>) => {
-    const box = event.currentTarget.getBoundingClientRect();
-    const t = ((event.clientX - box.left) / box.width) * seconds;
-    seek(riseStart(signals, t));
+  const timeAt = (e: React.MouseEvent<SVGSVGElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    return ((e.clientX - box.left) / box.width) * seconds;
   };
 
   return (
-    <section className="peak-panel" aria-label="ピーク探し">
+    <section className="peak-panel" aria-label="反応グラフ">
       <div className="peak-head">
         <span className="field-label">反応グラフ</span>
         <span className="muted small">押すと、その近くの盛り上がりの始まりから再生します</span>
@@ -75,11 +64,8 @@ export function PeakPanel(props: DraftPanelProps) {
         preserveAspectRatio="none"
         role="img"
         aria-label="信号ごとの反応の強さ"
-        onClick={pick}
-        onMouseMove={(e) => {
-          const box = e.currentTarget.getBoundingClientRect();
-          setHover(((e.clientX - box.left) / box.width) * seconds);
-        }}
+        onClick={(e) => seek(riseStart(signals, timeAt(e)))}
+        onMouseMove={(e) => setHover(timeAt(e))}
         onMouseLeave={() => setHover(null)}
       >
         {candidates.map((c, i) => (
@@ -118,26 +104,12 @@ export function PeakPanel(props: DraftPanelProps) {
           </li>
         ))}
       </ul>
-
-      {messages.length > 0 && <ChatPane messages={messages} now={now} seek={seek} />}
-      <Tuning available={availableKeys(signals, chatText, settings.weights)} />
     </section>
   );
 }
 
-/** 重みを付けられる信号（いま使っているもの＋重み 0 で外したもの）。 */
-function availableKeys(signals: DraftPanelProps['signals'], chatText: string | null, weights: Record<string, number>): string[] {
-  const keys = new Set<string>(['loud', 'voice']);
-  if (chatText) {
-    keys.add('chat');
-    keys.add('laugh');
-  }
-  for (const s of signals) keys.add(s.key);
-  for (const [key, value] of Object.entries(weights)) if (value === 0) keys.add(key);
-  return ['loud', 'voice', 'chat', 'laugh', 'words', ...keys].filter((k, i, all) => keys.has(k) && all.indexOf(k) === i);
-}
-
-function ChatPane({ messages, now, seek }: { messages: ChatMessage[]; now: number | null; seek: (t: number) => void }) {
+/** チャット。再生位置に合わせて流す。言葉で探して、その発言の所へ飛べる。 */
+export function ChatPane({ messages, now, seek }: { messages: ChatMessage[]; now: number | null; seek: (t: number) => void }) {
   const settings = usePeakSettings();
   const [query, setQuery] = useState('');
   const listRef = useRef<HTMLOListElement>(null);
@@ -150,21 +122,13 @@ function ChatPane({ messages, now, seek }: { messages: ChatMessage[]; now: numbe
   }, [shown.length, query]);
 
   return (
-    <div className="peak-chat">
+    <section className="peak-chat">
       <div className="peak-head">
         <span className="field-label">チャット（{messages.length} 件）</span>
-        <input
-          type="search"
-          value={query}
-          placeholder="チャットを探す（例: 草 ナイス）"
-          aria-label="チャットを探す"
-          onChange={(e) => setQuery(e.target.value)}
-        />
+        <input type="search" value={query} placeholder="チャットを探す（例: 草 ナイス）" aria-label="チャットを探す" onChange={(e) => setQuery(e.target.value)} />
       </div>
       {shown.length === 0 ? (
-        <p className="muted small">
-          {query.trim() ? '見つかりませんでした。' : 'グラフか候補の「見る」で再生すると、その時刻のチャットがここに流れます。'}
-        </p>
+        <p className="muted small">{query.trim() ? '見つかりませんでした。' : 'グラフか候補の「見る」で再生すると、その時刻のチャットがここに流れます。'}</p>
       ) : (
         <ol ref={listRef} className="peak-chat-list">
           {shown.map((m, i) => (
@@ -179,11 +143,12 @@ function ChatPane({ messages, now, seek }: { messages: ChatMessage[]; now: numbe
         </ol>
       )}
       {query.trim() && <p className="muted small">押すと、その発言の 3 秒前から再生します。</p>}
-    </div>
+    </section>
   );
 }
 
-function Tuning({ available }: { available: string[] }) {
+/** 選び方の調整。`available` は重みを付けられる信号。 */
+export function Tuning({ available }: { available: string[] }) {
   const settings = usePeakSettings();
   // 言葉の欄は、打っている途中で整えると打ちにくいので、離れたときに覚える。
   const [laugh, setLaugh] = useState(settings.laughWords.join('\n'));
@@ -208,7 +173,6 @@ function Tuning({ available }: { available: string[] }) {
               max={WEIGHT_RANGE.max}
               step={0.1}
               onChange={(value) => peakStore.set({ weights: { ...settings.weights, [key]: value } })}
-              onReset={() => peakStore.set({ weights: { ...settings.weights, [key]: 1 } })}
               format={(v) => (v === 0 ? '使わない' : `×${v.toFixed(1)}`)}
             />
           </label>
@@ -216,14 +180,7 @@ function Tuning({ available }: { available: string[] }) {
       </div>
       <label className="peak-weight">
         <span>候補の数</span>
-        <Slider
-          value={settings.count}
-          min={COUNT_RANGE.min}
-          max={COUNT_RANGE.max}
-          step={1}
-          onChange={(count) => peakStore.set({ count })}
-          format={(v) => `${v} 件`}
-        />
+        <Slider value={settings.count} min={COUNT_RANGE.min} max={COUNT_RANGE.max} step={1} onChange={(count) => peakStore.set({ count })} format={(v) => `${v} 件`} />
       </label>
       <div className="peak-words">
         <label className="field">
@@ -239,11 +196,7 @@ function Tuning({ available }: { available: string[] }) {
           <textarea rows={5} value={ng} placeholder="例: 宣伝 http" onChange={(e) => setNg(e.target.value)} onBlur={() => peakStore.set({ ngWords: splitWords(ng) })} />
         </label>
       </div>
-      <Toggle
-        label="スタンプだけの発言は数えない"
-        checked={settings.ignoreStampOnly}
-        onChange={(ignoreStampOnly) => peakStore.set({ ignoreStampOnly })}
-      />
+      <Toggle label="スタンプだけの発言は数えない" checked={settings.ignoreStampOnly} onChange={(ignoreStampOnly) => peakStore.set({ ignoreStampOnly })} />
       <button type="button" className="ghost" onClick={() => peakStore.reset()}>
         選び方を最初の状態に戻す
       </button>

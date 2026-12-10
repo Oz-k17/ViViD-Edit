@@ -1,0 +1,282 @@
+/* ピーク探しのアプリの土台。色は ViViD Edit に合わせる（紫は使わない）。 */
+:root {
+  color-scheme: dark;
+  --bg: #0e1010;
+  --bg-panel: #171a1a;
+  --bg-input: #222727;
+  --ios-separator: #262b2b;
+  --text: #ecefec;
+  --text-dim: #a2aaa6;
+  --accent: #d7f24a;
+  --danger: #ff453a;
+  --danger-soft: rgba(255, 69, 58, 0.18);
+  --font-ui: -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Yu Gothic', 'Noto Sans JP', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+h1,
+h2 {
+  margin: 0 0 8px;
+}
+
+h1 {
+  font-size: 20px;
+}
+
+h2 {
+  font-size: 15px;
+}
+
+.muted {
+  color: var(--text-dim);
+}
+
+.small,
+.muted.small {
+  font-size: 12px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+
+.field-hint {
+  margin-left: 6px;
+  font-weight: 400;
+  opacity: 0.8;
+}
+
+button,
+.chip {
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--bg-input);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+button.primary {
+  background: var(--accent);
+  color: #101114;
+  font-weight: 700;
+  border-radius: 10px;
+}
+
+button.wide {
+  width: 100%;
+}
+
+button.ghost {
+  background: transparent;
+  color: var(--text-dim);
+}
+
+.chip.active {
+  background: rgba(215, 242, 74, 0.18);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.chip.active.bad {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+input[type='search'],
+textarea {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--bg-input);
+  color: var(--text);
+  font: inherit;
+}
+
+.pk-app {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 20px 16px 40px;
+}
+
+.pk-head {
+  margin-bottom: 16px;
+}
+
+.pk-link {
+  color: var(--accent);
+  font-size: 13px;
+}
+
+.pk-main {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pk-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--bg-panel);
+}
+
+.pk-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pk-file input {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-dim);
+}
+
+.pk-file-chip {
+  display: inline-flex;
+  align-items: center;
+}
+
+.pk-video {
+  width: 100%;
+  max-height: 360px;
+  border-radius: 8px;
+  background: #000;
+}
+
+.pk-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pk-progress progress {
+  flex: 1;
+}
+
+.pk-error {
+  color: var(--danger);
+}
+
+.pk-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pk-list li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border-left: 3px solid var(--accent);
+}
+
+.pk-list li.skipped {
+  opacity: 0.5;
+  border-left-color: transparent;
+}
+
+.pk-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pk-why {
+  grid-column: 1 / 2;
+  font-size: 12px;
+}
+
+.pk-actions {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  display: flex;
+  gap: 4px;
+}
+
+.pk-actions .chip {
+  min-height: 28px;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+
+.pk-sent {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(48, 209, 88, 0.12);
+  font-size: 13px;
+}
+
+.pk-slider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pk-slider input {
+  flex: 1;
+}
+
+.pk-slider output {
+  min-width: 4.5em;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.pk-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+@media (max-width: 640px) {
+  .pk-list li {
+    grid-template-columns: 1fr;
+  }
+  .pk-actions {
+    grid-column: 1;
+    grid-row: auto;
+  }
+}
