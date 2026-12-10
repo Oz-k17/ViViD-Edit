@@ -2314,6 +2314,20 @@ eq('空文字', wrap('', 10), ['']);
   check('画面の無い所（WebGL2 が無い）では使えない', U.upscaleAvailable() === false && U.upscale({}, src, { width: 540, height: 960 }, 1080, 1920) === null);
 }
 
+{
+  // 確かめリスト: 頭 3 秒の絵の動き
+  const K = await import('../src/model/checks.ts');
+  eq('取るコマの時刻（0〜3 秒、0.5 秒おき）', K.motionSampleTimes(10), [0, 0.5, 1, 1.5, 2, 2.5, 3]);
+  eq('ちょうど 3 秒の作品は、終わりの少し手前まで（作品の外の黒を取らない）', K.motionSampleTimes(3).at(-1), 2.95);
+  const flat = new Uint8ClampedArray(100).fill(120);
+  const noisy = (seed) => Uint8ClampedArray.from({ length: 100 }, (_, i) => 120 + (((i * 7 + seed) % 3) - 1));
+  check('止まった絵（明るさのゆらぎ 1 未満）は知らせる', K.motionChecks([flat, noisy(1), noisy(2), flat, noisy(3)], 10).some((i) => i.kind === 'stillStart'));
+  const moved = Uint8ClampedArray.from({ length: 100 }, (_, i) => (i < 50 ? 20 : 220));
+  check('どこかで場面が変われば知らせない', K.motionChecks([flat, flat, moved, moved], 10).length === 0);
+  check('3 秒より短い作品・コマが足りないときは見ない', K.motionChecks([flat, flat, flat], 2).length === 0 && K.motionChecks([flat, flat], 10).length === 0);
+  eq('差の平均', K.frameDifference([0, 10, 20], [10, 10, 0]), 10);
+}
+
 let failed = 0;
 for (const r of results) {
   if (!r.ok) failed += 1;

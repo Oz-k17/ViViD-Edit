@@ -1110,6 +1110,40 @@ function createFrameRenderer(
   };
 }
 
+// ---------- 確かめリスト: 頭のコマを小さく取り出す ----------
+
+/**
+ * 指定した時刻のコマを小さく描いて、明るさ（灰色 0〜255）の並びで返す（確かめリストの「頭の動き」用）。
+ * 書き出しと同じく 1 枚ずつ正確に取り出す。使えない環境では null。
+ */
+export async function sampleGrayFrames(sequence: Sequence, times: number[], width = 72, fps = 30): Promise<Uint8ClampedArray[] | null> {
+  if (!isFrameExportSupported() || times.length === 0) return null;
+  const height = Math.max(2, Math.round((width * sequence.height) / sequence.width));
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
+  if (!ctx) return null;
+  const indexes = [...new Set(times.map((t) => Math.max(0, Math.round(t * fps))))].sort((a, b) => a - b);
+  const renderer = createFrameRenderer(sequence, fps, indexes, ctx);
+  const out: Uint8ClampedArray[] = [];
+  try {
+    for (const i of indexes) {
+      await renderer.draw(i);
+      renderer.prefetch();
+      const rgba = ctx.getImageData(0, 0, width, height).data;
+      const gray = new Uint8ClampedArray(width * height);
+      for (let k = 0; k < gray.length; k += 1) gray[k] = (rgba[k * 4] * 0.299 + rgba[k * 4 + 1] * 0.587 + rgba[k * 4 + 2] * 0.114) | 0;
+      out.push(gray);
+    }
+  } finally {
+    renderer.dispose();
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+  return out;
+}
+
 // ---------- 連番の画像 ----------
 
 /** 一度に書き出せる枚数の上限（それ以上は、範囲を短くするか間隔をあけてもらう。メモリに全部を持つため）。 */

@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import { textMeasurer } from '../../engine/checkMeasure';
 import { formatTime } from '../../engine/media';
-import { renderAudioMix } from '../../engine/offline-export';
+import { renderAudioMix, sampleGrayFrames } from '../../engine/offline-export';
 import { player } from '../../engine/player';
-import { audioChecks, timelineChecks, type CheckItem } from '../../model/checks';
+import { audioChecks, motionChecks, motionSampleTimes, timelineChecks, type CheckItem } from '../../model/checks';
 import { sequenceDuration } from '../../model/ops';
 import type { Sequence } from '../../model/types';
 import { useEditor } from '../../store/editor';
@@ -30,10 +30,17 @@ export function CheckList({ sequence, onJump }: { sequence: Sequence; onJump: ()
   const checkAudio = async () => {
     setAudioState('running');
     try {
+      // 頭の動きも、ここで一緒に見る（コマを取り出すので、文字の確かめより重い）。音が無い作品でも見る。
+      const frames = await sampleGrayFrames(sequence, motionSampleTimes(duration)).catch(() => null);
+      const motion = frames ? motionChecks(frames, duration) : [];
       const mix = await renderAudioMix(sequence, duration);
-      if (!mix) throw new Error('no audio');
+      if (!mix) {
+        setAudio(motion);
+        setAudioState(frames ? 'idle' : 'failed');
+        return;
+      }
       const channels = Array.from({ length: mix.numberOfChannels }, (_, i) => mix.getChannelData(i));
-      setAudio(audioChecks(channels, mix.sampleRate));
+      setAudio([...audioChecks(channels, mix.sampleRate), ...motion]);
       setAudioState('idle');
     } catch {
       setAudioState('failed');
@@ -81,7 +88,7 @@ export function CheckList({ sequence, onJump }: { sequence: Sequence; onJump: ()
             <div className="check-audio">
               {duration <= AUDIO_CHECK_LIMIT_SECONDS ? (
                 <button type="button" onClick={checkAudio} disabled={audioState === 'running'}>
-                  {audioState === 'running' ? '音を調べています…' : '音も調べる（無音・音割れ）'}
+                  {audioState === 'running' ? '音と頭の動きを調べています…' : '音と頭の動きも調べる（無音・音割れ・頭 3 秒の動き）'}
                 </button>
               ) : (
                 <span className="muted small">10 分を超える作品は、音は調べません。</span>

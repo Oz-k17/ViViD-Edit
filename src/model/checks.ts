@@ -27,6 +27,7 @@ export type CheckKind =
   | 'tooLong'
   | 'silence'
   | 'quietStart'
+  | 'stillStart'
   | 'clipping';
 
 export interface CheckItem {
@@ -466,3 +467,52 @@ export function audioChecks(channels: Float32Array[], sampleRate: number, maxCli
 
   return items.sort((a, b) => a.time - b.time);
 }
+
+/** 頭の動きを見る決めごと。 */
+export const MOTION_CHECK = {
+  /** 頭のこの秒数を見る。 */
+  startSeconds: 3,
+  /** この間隔（秒）でコマを取る。 */
+  step: 0.5,
+  /** 隣り合うコマの明るさの差（0〜255 の平均）がこれ未満なら、止まっているとみなす。 */
+  stillDiff: 1.5,
+} as const;
+
+/** 頭の動きを見るために取るコマの時刻。 */
+export function motionSampleTimes(duration: number): number[] {
+  const end = Math.min(duration, MOTION_CHECK.startSeconds);
+  const times: number[] = [];
+  // 終わりちょうどのコマは作品の外（黒）なので、少し手前にする。
+  for (let t = 0; t <= end + 1e-9; t += MOTION_CHECK.step) times.push(Math.min(t, Math.max(0, duration - 0.05)));
+  return times;
+}
+
+/** 隣り合うコマの、明るさの差の平均（0〜255）。 */
+export function frameDifference(a: ArrayLike<number>, b: ArrayLike<number>): number {
+  const n = Math.min(a.length, b.length);
+  if (n === 0) return 0;
+  let sum = 0;
+  for (let i = 0; i < n; i += 1) sum += Math.abs(a[i] - b[i]);
+  return sum / n;
+}
+
+/**
+ * 頭の数秒に、絵の動きが無い（止まった絵・同じ画面が続く）と知らせる。
+ * 声が無い所は「音も調べる」の quietStart が見る。こちらは見た目の動き（場面・テロップの出入りも含む）。
+ */
+export function motionChecks(frames: ArrayLike<number>[], duration: number): CheckItem[] {
+  if (duration < MOTION_CHECK.startSeconds || frames.length < 3) return [];
+  let most = 0;
+  for (let i = 1; i < frames.length; i += 1) most = Math.max(most, frameDifference(frames[i - 1], frames[i]));
+  if (most >= MOTION_CHECK.stillDiff) return [];
+  return [
+    {
+      kind: 'stillStart',
+      level: 'info',
+      time: 0,
+      message: `最初の ${MOTION_CHECK.startSeconds} 秒、絵がほとんど動きません`,
+      hint: '頭は見るのをやめられやすい所です。動きのある場面から始めるか、寄る動き・テロップを頭に入れてみてください',
+    },
+  ];
+}
+
