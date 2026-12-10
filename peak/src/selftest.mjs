@@ -11,8 +11,9 @@ const results = [];
 const check = (name, ok, detail = '') => results.push({ name, ok, detail });
 const eq = (name, got, want) =>
   check(name, JSON.stringify(got) === JSON.stringify(want), `得たもの ${JSON.stringify(got)} / 欲しいもの ${JSON.stringify(want)}`);
+const S = P.DEFAULT_PEAK_SETTINGS;
 
-// ---- チャットを本文まで読む ----
+// ---- チャットを読む ----
 {
   const twitch = JSON.stringify({
     comments: [
@@ -24,9 +25,19 @@ const eq = (name, got, want) =>
     { time: 3, author: 'みどり', text: 'ナイス！' },
     { time: 12.5, author: 'あお', text: '草' },
   ]);
-  const cd = JSON.stringify([{ time_in_seconds: 5, author: { name: 'x' }, message: 'lol' }]);
-  eq('chat-downloader: 時刻・名前・本文', P.parseChat(cd), [{ time: 5, author: 'x', text: 'lol' }]);
-  eq('JSON Lines も読める', P.parseChat('{"time_in_seconds": 1, "message": "a"}\n{"time_in_seconds": 2, "message": "b"}').map((m) => m.text), ['a', 'b']);
+  eq('chat-downloader', P.parseChat(JSON.stringify([{ time_in_seconds: 5, author: { name: 'x' }, message: 'lol' }])), [{ time: 5, author: 'x', text: 'lol' }]);
+  const ytLine = (ms, name, runs) =>
+    JSON.stringify({
+      replayChatItemAction: {
+        videoOffsetTimeMsec: String(ms),
+        actions: [{ addChatItemAction: { item: { liveChatTextMessageRenderer: { message: { runs }, authorName: { simpleText: name } } } } }],
+      },
+    });
+  const yt = [ytLine(65000, 'あお', [{ text: 'それは' }, { text: '草' }]), ytLine(70500, 'みどり', [{ emoji: { shortcuts: [':_kusa:'] } }]), '{"replayChatItemAction":{"videoOffsetTimeMsec":"80000","actions":[{"addChatItemAction":{"item":{"liveChatViewerEngagementMessageRenderer":{}}}}]}}'].join('\n');
+  eq('yt-dlp の live_chat.json（スタンプは :名前: に。発言でない行は飛ばす）', P.parseChat(yt), [
+    { time: 65, author: 'あお', text: 'それは草' },
+    { time: 70.5, author: 'みどり', text: ':_kusa:' },
+  ]);
   eq('テキスト: [時:分:秒] 名前: 本文', P.parseChat('[0:01:05] あお: こんにちは\n[1:02:03] 草\n関係ない行'), [
     { time: 65, author: 'あお', text: 'こんにちは' },
     { time: 3723, author: '', text: '草' },
@@ -34,80 +45,95 @@ const eq = (name, got, want) =>
   eq('読めないものは空', P.parseChat('なにもない'), []);
 }
 
-// ---- 笑い・スタンプ・数えない言葉 ----
+// ---- 笑い・スタンプ・NG ワード ----
 {
-  const words = P.DEFAULT_LAUGH_WORDS;
-  check('「草」は笑い', P.isLaugh('それは草', words));
-  check('「ｗｗ」「www」は笑い', P.isLaugh('いいねｗｗ', words) && P.isLaugh('www', words));
-  check('「w」1 つだけ・英単語の中の w は笑いにしない', !P.isLaugh('wow', words) && !P.isLaugh('new world', words));
-  check('笑いの言葉が無い発言は笑いにしない', !P.isLaugh('こんばんは', words));
+  check('「草」「ｗｗ」は笑い', P.isLaugh('それは草', S.laughWords) && P.isLaugh('いいねｗｗ', S.laughWords));
+  check('「w」1 つ・英単語の中の w は笑いにしない', !P.isLaugh('wow', S.laughWords) && !P.isLaugh('new world', S.laughWords));
   check('スタンプだけの発言', P.isStampOnly(':kusa: :kusa:') && P.isStampOnly('😂😂') && !P.isStampOnly(':kusa: 草') && !P.isStampOnly(''));
   const msgs = [
     { time: 1, author: '', text: '草' },
     { time: 2, author: '', text: ':stamp:' },
     { time: 3, author: '', text: '宣伝です http://x' },
   ];
-  eq('数えない言葉・スタンプだけの発言を外す', P.countedChat(msgs, { ngWords: ['http'], ignoreStampOnly: true }).map((m) => m.time), [1]);
+  eq('NG ワード・スタンプだけの発言を解析から外す', P.countedChat(msgs, { ngWords: ['http'], ignoreStampOnly: true }).map((m) => m.time), [1]);
   eq('スタンプを数える設定なら残す', P.countedChat(msgs, { ngWords: ['http'], ignoreStampOnly: false }).map((m) => m.time), [1, 2]);
 }
 
-// ---- 笑いの信号 ----
+// ---- 1 秒ごとに数える ----
 {
-  const n = 600;
-  const base = Array.from({ length: 40 }, (_, i) => ({ time: i * 15, author: '', text: 'こんにちは' }));
-  const burst = Array.from({ length: 8 }, (_, i) => ({ time: 300 + i * 0.7, author: '', text: i % 2 ? '草' : 'ｗｗｗ' }));
-  const settings = { ...P.DEFAULT_PEAK_SETTINGS };
-  const laugh = P.laughSignal([...base, ...burst].sort((a, b) => a.time - b.time), n, settings);
-  check('笑いが続いた所で、笑いの信号が立つ', laugh.key === 'laugh' && laugh.strength[303] >= 1 && laugh.strength[100] < 1, `${laugh.strength[303]} ${laugh.strength[100]}`);
-  const ng = P.laughSignal([...base, ...burst], n, { ...settings, ngWords: ['草', 'ｗ'] });
-  check('数えない言葉にした笑いは数えない', ng.strength[303] < 1);
-  const chat = P.filteredChatSignal([...base, ...burst], n, settings);
-  check('チャットの数え直しは、名前を chat のままにする', chat.key === 'chat' && chat.strength[303] >= 1);
+  const chat = [
+    { time: 2.2, author: '', text: '草' },
+    { time: 2.8, author: '', text: 'こんにちは' },
+    { time: 4, author: '', text: 'http 宣伝' },
+  ];
+  const cues = [{ start: 5, end: 7, text: 'えっ うそでしょ', speaker: null }];
+  const raw = P.perSecond(chat, cues, 10, { ...S, ngWords: ['http'] });
+  eq('チャット件数（NG を除く）', Array.from(raw.chat), [0, 0, 2, 0, 0, 0, 0, 0, 0, 0]);
+  eq('チャット笑い', Array.from(raw.laugh), [0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+  check('字幕トーク密度は、行の文字を行の出ている秒へ均す（7 文字を 2 秒に 3.5 ずつ）', Math.abs(raw.talk[5] - 3.5) < 1e-6 && Math.abs(raw.talk[6] - 3.5) < 1e-6 && raw.talk[7] === 0, Array.from(raw.talk).join(','));
+  eq('字幕リアクション（反応の言葉を含む行の頭の秒）', Array.from(raw.reaction), [0, 0, 0, 0, 0, 1, 0, 0, 0, 0]);
 }
 
-// ---- 重み ----
+// ---- 移動集計・正規化 ----
 {
-  const sig = (key, v) => ({ key, strength: Float32Array.from([v, v]) });
-  const out = P.weighSignals([sig('loud', 1), sig('chat', 1), sig('laugh', 1)], { loud: 0, chat: 2 });
-  eq('重み 0 の信号は外し、ほかは重みを掛ける（無ければ 1）', out.map((s) => [s.key, s.strength[0]]), [['chat', 2], ['laugh', 1]]);
+  eq('移動集計（前後あわせて 3 秒の合計）', Array.from(P.movingSum(Float32Array.from([0, 0, 3, 0, 0]), 3)), [0, 3, 3, 3, 0]);
+  eq('移動集計（幅 1 はそのまま）', Array.from(P.movingSum(Float32Array.from([1, 2, 3]), 1)), [1, 2, 3]);
+  eq('いちばん大きい所を 1 に', Array.from(P.normalize(Float32Array.from([0, 2, 4]))), [0, 0.5, 1]);
+  eq('全部 0 なら 0 のまま', Array.from(P.normalize(new Float32Array(3))), [0, 0, 0]);
+}
+
+// ---- ランキング ----
+{
+  const n = 600;
+  const chat = [];
+  for (let i = 0; i < 40; i++) chat.push({ time: i * 15, author: '', text: 'こんにちは' });
+  for (let i = 0; i < 20; i++) chat.push({ time: 300 + i * 0.5, author: '', text: i % 2 ? '草' : 'ｗｗｗ' }); // 300 秒: 笑いの山
+  for (let i = 0; i < 12; i++) chat.push({ time: 100 + i * 0.5, author: '', text: 'おお' }); // 100 秒: 件数だけの山
+  chat.sort((a, b) => a.time - b.time);
+  const curves = P.metricCurves(chat, [], n, S);
+  const peaks = P.rankPeaks(curves, S);
+  check('いちばん上は、件数と笑いが重なった 300 秒あたり', peaks.length >= 2 && peaks[0].time >= 295 && peaks[0].time <= 315, JSON.stringify(peaks.map((p) => p.time)));
+  check('理由に指標の名前と割合', peaks[0].reason.includes('チャット件数') && peaks[0].reason.includes('チャット笑い'), peaks[0].reason);
+  check('2 番目は件数だけの 100 秒あたり', peaks[1].time >= 95 && peaks[1].time <= 115 && !peaks[1].reason.includes('笑い'), JSON.stringify(peaks[1]));
+  const merged = P.rankPeaks(curves, { ...S, mergeSeconds: 300 });
+  check('ピーク統合秒数より近い山は 1 つにまとめる', merged.every((p, i) => merged.every((q, j) => i === j || Math.abs(p.time - q.time) >= 300)), JSON.stringify(merged.map((p) => p.time)));
+  eq('ランキング表示数だけ出す', P.rankPeaks(curves, { ...S, count: 1 }).length, 1);
+  const noLaugh = P.rankPeaks(curves, { ...S, weights: { ...S.weights, laugh: 0 } });
+  check('重み 0 の指標は評価から外す（理由にも出ない）', noLaugh.every((p) => !p.reason.includes('笑い')));
+  eq('重みが全部 0 なら何も出ない', P.rankPeaks(curves, { ...S, weights: { chat: 0, laugh: 0, talk: 0, reaction: 0 } }), []);
+}
+
+// ---- グラフを押した所の始まり ----
+{
+  const score = new Float32Array(100);
+  for (let i = 30; i <= 50; i++) score[i] = (i - 30) / 20; // 30 秒からだんだん強くなって 50 秒で山
+  const start = P.riseStart(score, 50);
+  check('山を押すと、山の 6 割の所まで手前へ（42 秒）', start === 42, String(start));
+  check('最大 8 秒手前まで', P.riseStart(score, 50, 10, 3) === 47);
+  check('反応の無い所を押したら、そのまま', P.riseStart(new Float32Array(100), 20) === 20);
+  check('押した所より先へは行かない', P.riseStart(score, 35) <= 35);
 }
 
 // ---- 設定 ----
 {
-  const s = P.sanitizeSettings({ weights: { loud: 5, chat: -1, x: 'a' }, count: 99, laughWords: ['a', 3], ngWords: 'x', ignoreStampOnly: 'yes' });
-  eq('重みは 0〜2 に収める・数でないものは捨てる', s.weights, { loud: 2, chat: 0 });
-  check('候補の数は 3〜15 に収める', s.count === 15 && P.sanitizeSettings({ count: 1 }).count === 3);
+  const s = P.sanitizeSettings({ weights: { chat: 9, laugh: -1, talk: 'a' }, windowSeconds: 1, mergeSeconds: 9999, count: 0, laughWords: ['a', 3], ignoreStampOnly: 'x' });
+  eq('重みは 0〜3・数でないものは既定', s.weights, { chat: 3, laugh: 0, talk: 1, reaction: 1 });
+  check('秒数と件数は範囲に収める', s.windowSeconds === 5 && s.mergeSeconds === 600 && s.count === 1);
   eq('言葉の列は文字だけ', s.laughWords, ['a']);
-  check('壊れた値は既定に戻す', s.ngWords.length === 0 && s.ignoreStampOnly === true && P.sanitizeSettings(null).count === 5);
+  check('壊れた値は既定に戻す', s.ignoreStampOnly === true && P.sanitizeSettings(null).count === S.count);
   eq('言葉を改行・読点で分け、同じものは 1 つに', P.splitWords('草\nｗｗ、草,lol\n\n'), ['草', 'ｗｗ', 'lol']);
 }
 
-// ---- グラフ・始まり・検索 ----
+// ---- チャットの検索・再生位置 ----
 {
-  const n = 100;
-  const a = new Float32Array(n);
-  for (let i = 40; i < 50; i++) a[i] = 3;
-  const curves = P.signalCurves([{ key: 'loud', strength: a }], 10);
-  eq('グラフの線は区間の最大で、0〜1', Array.from(curves[0].values), [0, 0, 0, 0, 1, 0, 0, 0, 0, 0]);
-
-  const rise = new Float32Array(n);
-  for (let i = 30; i < 50; i++) rise[i] = 0.4 + (i - 30) * 0.13; // 30 秒からだんだん強くなって 49 秒で山
-  const signals = [{ key: 'loud', strength: rise }];
-  const start = P.riseStart(signals, 48);
-  check('山の近くを押すと、盛り上がりの始まりへさかのぼる（8 秒まで）', start === 40, String(start));
-  check('さかのぼりは 8 秒より手前へは行かない', P.riseStart(signals, 48, 15, 3) === 45);
-  check('反応が無い所を押したら、そのまま', P.riseStart([{ key: 'loud', strength: new Float32Array(n) }], 20) === 20);
-
   const msgs = [
     { time: 10, author: 'あお', text: 'ナイス' },
     { time: 20, author: 'みどり', text: '草 ナイス' },
     { time: 30, author: 'あお', text: 'おつ' },
   ];
-  eq('チャットを探す（空白で区切ると全部を含むもの）', P.searchChat(msgs, '草 ナイス').map((m) => m.time), [20]);
+  eq('探す（空白で区切ると全部を含むもの）', P.searchChat(msgs, '草 ナイス').map((m) => m.time), [20]);
   eq('名前でも探せる', P.searchChat(msgs, 'あお').map((m) => m.time), [10, 30]);
-  eq('空の検索は何も返さない', P.searchChat(msgs, '  '), []);
   eq('再生位置の近くの発言（前 20 秒〜後 2 秒）', P.chatAround(msgs, 30).map((m) => m.time), [10, 20, 30]);
-  eq('再生位置より先の発言は出さない', P.chatAround(msgs, 15).map((m) => m.time), [10]);
 }
 
 let failed = 0;

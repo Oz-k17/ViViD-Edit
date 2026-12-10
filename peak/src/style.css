@@ -280,3 +280,148 @@ textarea {
     grid-row: auto;
   }
 }
+
+.pk-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 14px;
+  margin: 14px 0;
+}
+
+.pk-app > .pk-card + .pk-card,
+.pk-app > .pk-card + .pk-grid,
+.pk-app > .pk-grid + .pk-card {
+  margin-top: 14px;
+}
+
+@media (max-width: 860px) {
+  .pk-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.pk-marks {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.pk-rank,
+.pk-clips {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pk-rank li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pk-rank-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  border-radius: 8px;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.pk-rank-main:hover {
+  background: rgba(215, 242, 74, 0.12);
+}
+
+.pk-rank-no {
+  flex: 0 0 auto;
+  min-width: 1.6em;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.pk-rank-time {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+}
+
+.pk-rank-why,
+.pk-clip-why {
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.pk-clips li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.pk-clips li.invalid {
+  outline: 1px solid var(--danger);
+}
+
+.pk-title {
+  flex: 1 1 220px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--bg-input);
+  color: var(--text);
+  font: inherit;
+}
+
+.pk-clip-times {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.pk-time {
+  width: 6.5em;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--bg-input);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-align: center;
+}
+
+.pk-clip-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.pk-clip-actions button {
+  min-height: 28px;
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+.pk-clip-why {
+  flex-basis: 100%;
+}
+
+.peak-mark {
+  stroke: rgba(215, 242, 74, 0.5);
+  stroke-dasharray: 3 3;
+  vector-effect: non-scaling-stroke;
+}
+
+code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}

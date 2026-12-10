@@ -30,7 +30,7 @@ export const peakStore = {
     }
     listeners.forEach((fn) => fn());
   },
-  reset: () => peakStore.set({ ...DEFAULT_PEAK_SETTINGS, weights: {} }),
+  reset: () => peakStore.set(DEFAULT_PEAK_SETTINGS),
   subscribe: (fn: () => void) => {
     listeners.add(fn);
     return () => {

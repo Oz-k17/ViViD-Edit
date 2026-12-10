@@ -1,18 +1,36 @@
 /**
- * ピーク探し（PeakHub の考え方）の計算。画面にも音の読み込みにも依存しない。
+ * ピーク探しの計算。**PeakHub と同じ仕組み**で見どころをランキングする（PeakHub 操作手順書 ver509 の説明どおり）。
  *
- * - チャットを本文まで読み、「笑い」の発言の増え方を信号にする（笑いの言葉・数えない言葉・スタンプだけの発言を設定できる）
- * - 信号ごとに重みを掛ける（0 でその信号を使わない）
- * - グラフに描く線を作る
- * - グラフを押した所の近くで、盛り上がりの始まりを探す
+ * 1. 4 つの指標を 1 秒ごとに数える
+ *    - チャット件数 … その秒の発言の数（数えない言葉・スタンプだけの発言は除く）
+ *    - チャット笑い … 笑いの言葉を含む発言の数
+ *    - 字幕トーク密度 … その秒にしゃべっている文字の数（字幕の行の文字を、行の長さに均して配る）
+ *    - 字幕リアクション … 反応の言葉（[笑い]・えっ・やば など）を含む字幕の行の数
+ * 2. 指標ごとに、独立して移動集計する（前後あわせて「移動集計幅」秒の合計）
+ * 3. 指標ごとに、いちばん大きい所を 1 として割る（0〜1）。グラフはこの 4 本
+ * 4. 重みを掛けて足したものが点数（重み 0 の指標は評価から外す）
+ * 5. 点数の山を大きい順に取る。「ピーク統合秒数」より近い山は、大きいほうにまとめる。「ランキング表示数」だけ出す
  *
- * ピーク探しのアプリ（peak/）の計算。ViViD Edit の本体からは使われない（README.md）。
- * 本体から借りるのは、信号の型と数え方（src/model/candidates.ts）だけ。
+ * PeakHub のソース（engine.py）は見ていない。細かい所（移動集計の窓の置き方など）は同じとは限らない。
+ * 画面にも音の読み込みにも依存しない。
  */
-import { countSignal, type Signal, type SignalKey } from '../../src/model/candidates';
+import type { Cue } from '../../src/model/transcript';
 
-/** 1 つの信号が点数に効く上限。model/candidates.ts と同じ値。 */
-const STRENGTH_CAP = 3;
+// ---------------------------------------------------------------- 指標
+
+export type MetricKey = 'chat' | 'laugh' | 'talk' | 'reaction';
+
+export const METRICS: { key: MetricKey; label: string; color: string }[] = [
+  { key: 'chat', label: 'チャット件数', color: '#0a84ff' },
+  { key: 'laugh', label: 'チャット笑い', color: '#ffd60a' },
+  { key: 'talk', label: '字幕トーク密度', color: '#30d158' },
+  { key: 'reaction', label: '字幕リアクション', color: '#ff9f0a' },
+];
+
+export const metricLabel = (key: MetricKey) => METRICS.find((m) => m.key === key)?.label ?? key;
+
+/** 指標ごとの 1 本の線（0〜1）。 */
+export type Curves = Record<MetricKey, Float32Array>;
 
 // ---------------------------------------------------------------- チャット
 
@@ -54,9 +72,38 @@ function authorOf(o: Record<string, unknown>): string {
 }
 
 /**
+ * yt-dlp で取った YouTube のチャット（`*.live_chat.json`。1 行 1 件）の 1 行。読めなければ null。
+ * `{ replayChatItemAction: { videoOffsetTimeMsec, actions: [{ addChatItemAction: { item: { liveChatTextMessageRenderer } } }] } }`
+ */
+function fromYtDlpLine(o: Record<string, unknown>): ChatMessage | null {
+  const replay = o.replayChatItemAction as { videoOffsetTimeMsec?: unknown; actions?: unknown[] } | undefined;
+  if (!replay) return null;
+  const ms = seconds(replay.videoOffsetTimeMsec ?? o.videoOffsetTimeMsec);
+  if (!Number.isFinite(ms)) return null;
+  for (const action of Array.isArray(replay.actions) ? replay.actions : []) {
+    const item = (action as { addChatItemAction?: { item?: Record<string, unknown> } })?.addChatItemAction?.item;
+    const r = (item?.liveChatTextMessageRenderer ?? item?.liveChatPaidMessageRenderer) as
+      | { message?: { runs?: unknown[] }; authorName?: { simpleText?: string } }
+      | undefined;
+    if (!r) continue;
+    const text = (r.message?.runs ?? [])
+      .map((run) => {
+        const rr = run as { text?: string; emoji?: { shortcuts?: string[]; emojiId?: string } };
+        if (typeof rr.text === 'string') return rr.text;
+        // スタンプ・絵文字は `:名前:` の形にする（スタンプだけの発言を見分けるため）。
+        return rr.emoji?.shortcuts?.[0] ?? (rr.emoji?.emojiId && rr.emoji.emojiId.length <= 4 ? rr.emoji.emojiId : ':emoji:');
+      })
+      .join('');
+    return { time: Math.max(0, ms / 1000), author: r.authorName?.simpleText ?? '', text };
+  }
+  return null;
+}
+
+/**
  * チャットのファイルから、発言（時刻・名前・本文）を取り出す。読めなければ空。時刻の順。
  *
- * 読める形（model/candidates.ts の parseChatTimes と同じもの）:
+ * 読める形:
+ * - yt-dlp の YouTube チャット … `*.live_chat.json`（PeakHub も yt-dlp で取っている）
  * - TwitchDownloader の JSON … `{ comments: [{ content_offset_seconds, commenter, message: { body } }] }`
  * - chat-downloader の JSON … `[{ time_in_seconds, author: { name }, message }]`（1 行 1 件の JSON Lines も）
  * - テキスト … `[1:23:45] 名前: 本文` のような、行の頭に時刻がある形
@@ -66,6 +113,11 @@ export function parseChat(source: string): ChatMessage[] {
   const fromItem = (item: unknown) => {
     if (!item || typeof item !== 'object') return;
     const o = item as Record<string, unknown>;
+    if ('replayChatItemAction' in o) {
+      const m = fromYtDlpLine(o);
+      if (m) out.push(m);
+      return;
+    }
     const t = seconds(o.content_offset_seconds ?? o.time_in_seconds ?? o.offset_seconds);
     if (!Number.isFinite(t) || t < 0) return;
     out.push({ time: t, author: authorOf(o), text: bodyOf(o) });
@@ -74,7 +126,7 @@ export function parseChat(source: string): ChatMessage[] {
   if (text.startsWith('{') || text.startsWith('[')) {
     try {
       const data = JSON.parse(text) as unknown;
-      const list = Array.isArray(data) ? data : ((data as { comments?: unknown[] }).comments ?? []);
+      const list = Array.isArray(data) ? data : 'replayChatItemAction' in (data as object) ? [data] : ((data as { comments?: unknown[] }).comments ?? []);
       if (Array.isArray(list)) list.forEach(fromItem);
       if (out.length > 0) return out.sort((a, b) => a.time - b.time);
     } catch {
@@ -112,13 +164,9 @@ export function isStampOnly(text: string): boolean {
   return rest === '';
 }
 
-function words(list: string[]): string[] {
-  return list.map((w) => w.trim().toLowerCase()).filter(Boolean);
-}
-
 function includesAny(text: string, list: string[]): boolean {
   const lower = text.toLowerCase();
-  return words(list).some((w) => lower.includes(w));
+  return list.some((w) => w.trim() !== '' && lower.includes(w.trim().toLowerCase()));
 }
 
 /** 笑いか。「w」「ｗ」は 2 つ以上続いたときだけ笑いとする（英単語の中の w を拾わない）。 */
@@ -130,53 +178,84 @@ export function isLaugh(text: string, laughWords: string[]): boolean {
   );
 }
 
+/** 解析に数える発言（数えない言葉・スタンプだけの発言を外す）。表示と検索は、外さずに全部を使う。 */
+export function countedChat(messages: ChatMessage[], settings: Pick<PeakSettings, 'ngWords' | 'ignoreStampOnly'>): ChatMessage[] {
+  return messages.filter((m) => !includesAny(m.text, settings.ngWords) && !(settings.ignoreStampOnly && isStampOnly(m.text)));
+}
+
 // ---------------------------------------------------------------- 設定
 
-/** ピーク探しの設定。この端末の中に覚える（store.ts）。 */
+/** ピーク探しの設定（PeakHub の設定画面の「ランキング・解析」「再生」「チャット」と同じ項目）。 */
 export interface PeakSettings {
-  /** 信号ごとの重み（0〜2。0 はその信号を使わない。1 が標準）。 */
-  weights: Record<string, number>;
-  /** 笑いとして数える言葉。 */
-  laughWords: string[];
-  /** 数えない言葉。含む発言は盛り上がりに数えない（表示と検索には残す）。 */
-  ngWords: string[];
-  /** スタンプだけの発言を数えない。 */
-  ignoreStampOnly: boolean;
-  /** 候補の数。 */
+  /** ランキング評価の重み（0〜3。0 はその指標を評価から外す）。 */
+  weights: Record<MetricKey, number>;
+  /** 移動集計幅（秒）。短いと細かな反応まで、長いと大まかな盛り上がり。 */
+  windowSeconds: number;
+  /** ピーク統合秒数。これより近い山は 1 つにまとめる。 */
+  mergeSeconds: number;
+  /** ハイライト選択オフセット秒。ランキングを押したとき、山の何秒前から再生するか。 */
+  offsetSeconds: number;
+  /** ランキング表示数。 */
   count: number;
+  /** チャット笑いキーワード。 */
+  laughWords: string[];
+  /** チャット NG ワード（解析から外す。表示と検索には残す）。 */
+  ngWords: string[];
+  /** スタンプだけの発言を解析に数えない。 */
+  ignoreStampOnly: boolean;
+  /** 字幕リアクションの言葉。 */
+  reactionWords: string[];
 }
 
 export const DEFAULT_LAUGH_WORDS = ['草', 'ｗｗ', 'www', '笑', 'わら', 'ワロ', 'lol', 'lmao', 'KEKW', 'LUL', 'OMEGALUL'];
+export const DEFAULT_REACTION_WORDS = ['[笑い]', '[拍手]', '[音楽]', '(笑)', '（笑）', 'えっ', 'えー', 'うわ', 'おお', 'やば', 'すご', 'まじ', 'マジ', 'うそ', 'なんで', 'あはは', 'はは', 'きた', 'よっしゃ', 'やった'];
 
+/** 既定値。PeakHub の settings.json は見ていないので、ここは私の決めた値（設定で変えられる）。 */
 export const DEFAULT_PEAK_SETTINGS: PeakSettings = {
-  weights: {},
+  weights: { chat: 1, laugh: 1, talk: 1, reaction: 1 },
+  windowSeconds: 20,
+  mergeSeconds: 60,
+  offsetSeconds: 10,
+  count: 10,
   laughWords: DEFAULT_LAUGH_WORDS,
   ngWords: [],
   ignoreStampOnly: true,
-  count: 5,
+  reactionWords: DEFAULT_REACTION_WORDS,
 };
 
-export const COUNT_RANGE = { min: 3, max: 15 };
-export const WEIGHT_RANGE = { min: 0, max: 2 };
+export const RANGES = {
+  weight: { min: 0, max: 3 },
+  windowSeconds: { min: 5, max: 120 },
+  mergeSeconds: { min: 5, max: 600 },
+  offsetSeconds: { min: 0, max: 60 },
+  count: { min: 1, max: 50 },
+};
+
+const clamp = (v: unknown, range: { min: number; max: number }, fallback: number) =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.min(range.max, Math.max(range.min, v)) : fallback;
 
 /** 保存してあった設定を読み戻すときの検査（壊れた値は既定に戻す）。 */
 export function sanitizeSettings(raw: unknown): PeakSettings {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Partial<PeakSettings>;
+  const d = DEFAULT_PEAK_SETTINGS;
   const list = (v: unknown, fallback: string[]) =>
     Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map((x) => x.slice(0, 40)).slice(0, 200) : fallback;
-  const weights: Record<string, number> = {};
-  if (o.weights && typeof o.weights === 'object') {
-    for (const [key, value] of Object.entries(o.weights)) {
-      if (typeof value === 'number' && Number.isFinite(value)) weights[key] = Math.min(WEIGHT_RANGE.max, Math.max(WEIGHT_RANGE.min, value));
-    }
-  }
-  const count = typeof o.count === 'number' && Number.isFinite(o.count) ? Math.round(o.count) : DEFAULT_PEAK_SETTINGS.count;
+  const w = (o.weights ?? {}) as Partial<Record<MetricKey, unknown>>;
   return {
-    weights,
-    laughWords: list(o.laughWords, DEFAULT_LAUGH_WORDS),
+    weights: {
+      chat: clamp(w.chat, RANGES.weight, d.weights.chat),
+      laugh: clamp(w.laugh, RANGES.weight, d.weights.laugh),
+      talk: clamp(w.talk, RANGES.weight, d.weights.talk),
+      reaction: clamp(w.reaction, RANGES.weight, d.weights.reaction),
+    },
+    windowSeconds: Math.round(clamp(o.windowSeconds, RANGES.windowSeconds, d.windowSeconds)),
+    mergeSeconds: Math.round(clamp(o.mergeSeconds, RANGES.mergeSeconds, d.mergeSeconds)),
+    offsetSeconds: Math.round(clamp(o.offsetSeconds, RANGES.offsetSeconds, d.offsetSeconds)),
+    count: Math.round(clamp(o.count, RANGES.count, d.count)),
+    laughWords: list(o.laughWords, d.laughWords),
     ngWords: list(o.ngWords, []),
     ignoreStampOnly: typeof o.ignoreStampOnly === 'boolean' ? o.ignoreStampOnly : true,
-    count: Math.min(COUNT_RANGE.max, Math.max(COUNT_RANGE.min, count)),
+    reactionWords: list(o.reactionWords, d.reactionWords),
   };
 }
 
@@ -193,85 +272,158 @@ export function splitWords(input: string): string[] {
   return out;
 }
 
-// ---------------------------------------------------------------- 信号
+// ---------------------------------------------------------------- 数える
 
-/** 盛り上がりに数える発言（数えない言葉・スタンプだけの発言を外す）。 */
-export function countedChat(messages: ChatMessage[], settings: Pick<PeakSettings, 'ngWords' | 'ignoreStampOnly'>): ChatMessage[] {
-  return messages.filter((m) => !includesAny(m.text, settings.ngWords) && !(settings.ignoreStampOnly && isStampOnly(m.text)));
-}
-
-/** 笑いの信号の名前。 */
-export const LAUGH_KEY = 'laugh';
-
-/** チャットで笑いが増えた。10 秒に 3 件以上、かつふだんの 2 倍。 */
-export function laughSignal(messages: ChatMessage[], length: number, settings: PeakSettings): Signal {
-  const times = countedChat(messages, settings)
-    .filter((m) => isLaugh(m.text, settings.laughWords))
-    .map((m) => m.time);
-  return countSignal(LAUGH_KEY, times, length, 3, 2);
-}
-
-/** チャットの盛り上がり（件数）を、数えない発言を外して数え直す。本体のチャットの信号と置き換える。 */
-export function filteredChatSignal(messages: ChatMessage[], length: number, settings: PeakSettings): Signal {
-  return countSignal('chat', countedChat(messages, settings).map((m) => m.time), length, 4, 2);
-}
-
-/** 重みを当てる。0 の信号は外し、ほかは強さに重みを掛ける。 */
-export function weighSignals(signals: Signal[], weights: Record<string, number>): Signal[] {
-  const out: Signal[] = [];
-  for (const s of signals) {
-    const w = Math.max(0, weights[s.key] ?? 1);
-    if (w === 0) continue;
-    out.push(w === 1 ? s : { key: s.key, strength: Float32Array.from(s.strength, (v) => v * w) });
+/** 1 秒ごとの、4 つの指標の生の数。 */
+export function perSecond(messages: ChatMessage[], cues: Cue[], length: number, settings: PeakSettings): Record<MetricKey, Float32Array> {
+  const n = Math.max(0, Math.floor(length));
+  const out: Record<MetricKey, Float32Array> = {
+    chat: new Float32Array(n),
+    laugh: new Float32Array(n),
+    talk: new Float32Array(n),
+    reaction: new Float32Array(n),
+  };
+  const at = (t: number) => Math.floor(t);
+  for (const m of countedChat(messages, settings)) {
+    const i = at(m.time);
+    if (i < 0 || i >= n) continue;
+    out.chat[i] += 1;
+    if (isLaugh(m.text, settings.laughWords)) out.laugh[i] += 1;
+  }
+  for (const cue of cues) {
+    const chars = cue.text.replace(/\s/g, '').length;
+    const from = Math.max(0, cue.start);
+    const to = Math.min(n, Math.max(cue.end, cue.start + 0.5));
+    const span = Math.max(0.5, to - from);
+    // 行の文字を、行が出ている秒へ均して配る。
+    for (let i = at(from); i < Math.min(n, Math.ceil(to)); i++) {
+      const overlap = Math.min(to, i + 1) - Math.max(from, i);
+      if (overlap > 0) out.talk[i] += (chars * overlap) / span;
+    }
+    const i = at(from);
+    if (i >= 0 && i < n && includesAny(cue.text, settings.reactionWords)) out.reaction[i] += 1;
   }
   return out;
 }
 
-// ---------------------------------------------------------------- グラフ
+/** 前後あわせて `width` 秒の合計（その秒を真ん中に置く）。 */
+export function movingSum(values: Float32Array, width: number): Float32Array {
+  const n = values.length;
+  const out = new Float32Array(n);
+  const w = Math.max(1, Math.round(width));
+  const before = Math.floor((w - 1) / 2);
+  const after = w - 1 - before;
+  let sum = 0;
+  // 窓 [i - before, i + after] を、右へずらしながら足し引きする。
+  for (let j = 0; j <= Math.min(n - 1, after); j++) sum += values[j];
+  for (let i = 0; i < n; i++) {
+    out[i] = sum;
+    const add = i + after + 1;
+    const drop = i - before;
+    if (add < n) sum += values[add];
+    if (drop >= 0) sum -= values[drop];
+  }
+  return out;
+}
+
+/** いちばん大きい所を 1 として割る。全部 0 なら 0 のまま。 */
+export function normalize(values: Float32Array): Float32Array {
+  let max = 0;
+  for (const v of values) if (v > max) max = v;
+  return max > 0 ? Float32Array.from(values, (v) => v / max) : new Float32Array(values.length);
+}
+
+/** グラフの 4 本の線（指標ごとに独立した移動集計を、0〜1 にしたもの）。 */
+export function metricCurves(messages: ChatMessage[], cues: Cue[], length: number, settings: PeakSettings): Curves {
+  const raw = perSecond(messages, cues, length, settings);
+  return {
+    chat: normalize(movingSum(raw.chat, settings.windowSeconds)),
+    laugh: normalize(movingSum(raw.laugh, settings.windowSeconds)),
+    talk: normalize(movingSum(raw.talk, settings.windowSeconds)),
+    reaction: normalize(movingSum(raw.reaction, settings.windowSeconds)),
+  };
+}
+
+/** 点数（重みを掛けて足したもの）。 */
+export function scoreCurve(curves: Curves, weights: Record<MetricKey, number>): Float32Array {
+  const n = curves.chat.length;
+  const out = new Float32Array(n);
+  for (const m of METRICS) {
+    const w = Math.max(0, weights[m.key] ?? 0);
+    if (w === 0) continue;
+    const c = curves[m.key];
+    for (let i = 0; i < n; i++) out[i] += w * c[i];
+  }
+  return out;
+}
+
+export interface Peak {
+  /** 山の秒。 */
+  time: number;
+  score: number;
+  /** 指標ごとの寄与（重み × 値）。 */
+  parts: Record<MetricKey, number>;
+  /** なぜ上位か（寄与の大きい指標）。 */
+  reason: string;
+}
 
 /**
- * グラフに描く、信号ごとの線。録画全体を `buckets` 個に割り、それぞれの区間の最大を取る（短い山を消さない）。
- * 値は 0〜1（強さ STRENGTH_CAP で頭打ち）。
+ * 山を大きい順に取る（ハイライトランキング）。「ピーク統合秒数」より近い山は、大きいほうにまとめる。
+ * 点数が 0 の所は出さない。
  */
-export function signalCurves(signals: Signal[], buckets: number): { key: SignalKey; values: Float32Array }[] {
-  return signals.map((s) => {
-    const n = s.strength.length;
-    const values = new Float32Array(Math.max(1, buckets));
-    for (let b = 0; b < values.length; b++) {
-      const from = Math.floor((b * n) / values.length);
-      const to = Math.max(from + 1, Math.floor(((b + 1) * n) / values.length));
-      let m = 0;
-      for (let i = from; i < Math.min(n, to); i++) if (s.strength[i] > m) m = s.strength[i];
-      values[b] = Math.min(1, m / STRENGTH_CAP);
-    }
-    return { key: s.key, values };
+export function rankPeaks(curves: Curves, settings: PeakSettings): Peak[] {
+  const score = scoreCurve(curves, settings.weights);
+  const n = score.length;
+  // 山（両隣より小さくない所）だけを候補にする。平らな所は頭の 1 点にする。
+  const tops: number[] = [];
+  for (let i = 0; i < n; i++) {
+    if (score[i] <= 0) continue;
+    const left = i > 0 ? score[i - 1] : -Infinity;
+    const right = i < n - 1 ? score[i + 1] : -Infinity;
+    if (score[i] > left && score[i] >= right) tops.push(i);
+  }
+  tops.sort((a, b) => score[b] - score[a]);
+  const chosen: number[] = [];
+  for (const t of tops) {
+    if (chosen.length >= settings.count) break;
+    if (chosen.some((c) => Math.abs(c - t) < settings.mergeSeconds)) continue;
+    chosen.push(t);
+  }
+  return chosen.map((t) => {
+    const parts = {} as Record<MetricKey, number>;
+    for (const m of METRICS) parts[m.key] = Math.max(0, settings.weights[m.key] ?? 0) * curves[m.key][t];
+    const total = METRICS.reduce((s, m) => s + parts[m.key], 0);
+    const reason = METRICS.filter((m) => parts[m.key] > 0 && parts[m.key] >= total * 0.2)
+      .sort((a, b) => parts[b.key] - parts[a.key])
+      .map((m) => `${m.label} ${Math.round(curves[m.key][t] * 100)}%`)
+      .join(' ＋ ');
+    return { time: t, score: score[t], parts, reason };
   });
 }
 
 /**
- * グラフを押した所の近くで、盛り上がりの始まりを探す（押した所へそのまま飛ぶと、山の途中から見ることになる）。
- * 押した時刻の前後 `search` 秒でいちばん反応の強い秒を山とし、そこから手前へ、強さが山の 3 割を切るまでさかのぼる。
- * ただし押した所から `maxBack` 秒より手前へは行かない。反応がほとんど無ければ、押した所をそのまま返す。
+ * グラフを押した所の近くで、盛り上がりの始まりを探す（PeakHub: クリック位置の近傍だけを見て、最大 8 秒手前へ）。
+ * 押した時刻の前後 `search` 秒でいちばん点数の高い秒を山とし、そこから手前へ、点数が山の 6 割を切るまでさかのぼる。
+ * 押した所から `maxBack` 秒より手前へは行かない。近くに反応が無ければ、押した所をそのまま返す。
  */
-export function riseStart(signals: Signal[], at: number, search = 15, maxBack = 8): number {
-  if (signals.length === 0) return at;
-  const n = Math.max(...signals.map((s) => s.strength.length));
-  const combined = (i: number) => signals.reduce((sum, s) => sum + Math.min(STRENGTH_CAP, Math.max(0, s.strength[i] ?? 0)), 0);
+export function riseStart(score: Float32Array, at: number, search = 10, maxBack = 8): number {
+  const n = score.length;
   const t = Math.round(at);
   let peak = -1;
   let best = 0;
   for (let i = Math.max(0, t - search); i <= Math.min(n - 1, t + search); i++) {
-    const v = combined(i);
-    if (v > best) {
-      best = v;
+    if (score[i] > best) {
+      best = score[i];
       peak = i;
     }
   }
-  if (peak < 0 || best < 1) return at;
+  if (peak < 0 || best <= 0) return at;
   let start = peak;
-  while (start > 0 && combined(start - 1) >= best * 0.3) start--;
-  return Math.max(start, at - maxBack, 0);
+  while (start > 0 && score[start - 1] >= best * 0.6) start--;
+  return Math.max(Math.min(start, at), at - maxBack, 0);
 }
+
+// ---------------------------------------------------------------- チャットの表示
 
 /** チャットを言葉で探す（名前か本文に含むもの。空白で区切ると、全部を含むものだけ）。 */
 export function searchChat(messages: ChatMessage[], query: string, limit = 200): ChatMessage[] {
@@ -290,7 +442,6 @@ export function searchChat(messages: ChatMessage[], query: string, limit = 200):
 
 /** その秒の近く（前 `before` 秒〜後 `after` 秒）の発言。チャットを再生位置に合わせて見せるのに使う。 */
 export function chatAround(messages: ChatMessage[], time: number, before = 20, after = 2): ChatMessage[] {
-  // 時刻の順に並んでいるので、始まりを二分探索で探す。
   let lo = 0;
   let hi = messages.length;
   while (lo < hi) {
