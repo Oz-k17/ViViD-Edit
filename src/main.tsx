@@ -2,6 +2,8 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import './styles.css';
+// ピーク探し（PeakHub の考え方）。おまかせ下書きに差し込む部品。外すときはこの 1 行と src/peak/ を消す（src/peak/README.md）。
+import './peak';
 import { mediaRegistry } from './engine/media';
 import { player } from './engine/player';
 import { audioGraph } from './engine/audio';

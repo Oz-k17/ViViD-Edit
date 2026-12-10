@@ -24,6 +24,7 @@ import {
 } from '../../model/candidates';
 import { parseTranscript } from '../../model/transcript';
 import { scopedKey } from '../../store/profile';
+import { applyDraftExtensions, draftExtensions, useDraftExtensionsVersion, type DraftContext } from './draftExtensions';
 import { WHISPER_MODELS, checkWhisper, toMono16k, transcribe, type WhisperSupport } from '../../engine/transcribe';
 import { saveBlob } from '../../engine/exporter';
 import { tempoOptions, type TimeRange } from '../../model/tempo';
@@ -78,6 +79,8 @@ export function DraftFinder({ asset }: { asset: MediaAsset }) {
   const levels = scanned?.levels ?? null;
   /** チャットの発言の時刻・文字起こし（どちらも、ファイルを足したときだけ）。 */
   const [chat, setChat] = useState<number[] | null>(null);
+  /** チャットのファイルの中身（差し込みの部品が、本文まで読むのに使う）。 */
+  const [chatText, setChatText] = useState<string | null>(null);
   const [cues, setCues] = useState<{ start: number; end?: number; text: string }[] | null>(null);
   const [fileNote, setFileNote] = useState<string | null>(null);
   /** 重なりが見つからないとき、音の大きさだけで探すか。 */
@@ -150,13 +153,24 @@ export function DraftFinder({ asset }: { asset: MediaAsset }) {
   const kitTemplate = kits[kits.length - 1];
   const kit = kitTemplate?.kind === 'kit' ? kitTemplate.kit : null;
   const signalCount = 2 + (chat ? 1 : 0) + (cues ? 1 : 0);
+  const extensionsVersion = useDraftExtensionsVersion();
+  const draftContext: DraftContext = { assetId: asset.id, seconds: scanned?.levels.length ?? 0, chatText };
+  /** 差し込みの部品が「候補の数」を決めていれば、それを使う（無ければ 5）。 */
+  const candidateCount = draftExtensions().reduce((n, e) => e.candidateCount?.() ?? n, 5);
+  const usedSignals = useRef<Signal[]>([]);
+  /** 下見の動画の再生位置を聞いている差し込みの部品。 */
+  const timeListeners = useRef(new Set<(time: number) => void>());
   const candidates = useMemo<RatedCandidate[] | null>(() => {
     if (!scanned) return null;
     const signals: Signal[] = [loudSignal(scanned.levels), voiceSignal(scanned.bright, scanned.levels)];
     if (chat) signals.push(chatSignal(chat, scanned.levels.length));
     if (cues) signals.push(wordsSignal(cues, scanned.levels.length));
-    return applyRatings(findCandidates(scanned.levels, signals, { length, count: 5 }), ratings, assetKey);
-  }, [scanned, chat, cues, length, ratings, assetKey]);
+    // 差し込みの部品（draftExtensions.ts）が、信号を足したり重みを掛けたりする。何も無ければそのまま。
+    const finalSignals = applyDraftExtensions(signals, draftContext);
+    usedSignals.current = finalSignals;
+    return applyRatings(findCandidates(scanned.levels, finalSignals, { length, count: candidateCount }), ratings, assetKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scanned, chat, cues, length, ratings, assetKey, chatText, extensionsVersion]);
   /** 音の大きさだけで探した候補（重なりが無いとき、頼まれたら出す）。理由は「音が大きくなった」だけ。 */
   const loudCandidates = useMemo<RatedCandidate[] | null>(
     () =>
@@ -182,6 +196,7 @@ export function DraftFinder({ asset }: { asset: MediaAsset }) {
     if (kind === 'chat') {
       const times = parseChatTimes(text);
       setChat(times.length > 0 ? times : null);
+      setChatText(times.length > 0 ? text : null);
       setFileNote(times.length > 0 ? `チャット ${times.length} 件を読みました。` : 'チャットのファイルを読めませんでした（発言の時刻が見つかりません）。');
     } else {
       const parsed = parseTranscript(text).map((c) => ({ start: c.start, end: c.end, text: c.text }));
@@ -202,6 +217,12 @@ export function DraftFinder({ asset }: { asset: MediaAsset }) {
     } finally {
       setProgress(null);
     }
+  };
+
+  /** 下見の動画を、その秒から再生する（グラフやチャットから飛ぶとき）。1 分ぶん見せる。 */
+  const seek = (time: number) => {
+    const start = Math.max(0, time);
+    preview({ start, end: Math.min(asset.duration, start + 60), peak: start, lift: 0, talk: 0, score: 0 });
   };
 
   const preview = (h: Highlight) => {
@@ -272,6 +293,38 @@ export function DraftFinder({ asset }: { asset: MediaAsset }) {
         )
       )}
       {failed && <p className="muted small">音を読めませんでした。</p>}
+      {levels && asset.kind === 'video' && (
+        <video
+          ref={videoRef}
+          className="draft-preview"
+          src={asset.url}
+          playsInline
+          controls
+          hidden={!previewAt}
+          onTimeUpdate={(e) => {
+            const time = e.currentTarget.currentTime;
+            timeListeners.current.forEach((fn) => fn(time));
+            if (previewAt && time >= previewAt.end) e.currentTarget.pause();
+          }}
+        />
+      )}
+      {/* 差し込みの部品の画面（グラフ・設定・チャットなど）。何も登録されていなければ出ない。 */}
+      {levels &&
+        draftExtensions().map((extension) =>
+          extension.Panel ? (
+            <extension.Panel
+              key={extension.id}
+              {...draftContext}
+              signals={usedSignals.current}
+              candidates={highlights ?? []}
+              seek={seek}
+              onTime={(listener) => {
+                timeListeners.current.add(listener);
+                return () => timeListeners.current.delete(listener);
+              }}
+            />
+          ) : null,
+        )}
       {levels && (
         <div className="draft-signals">
           <span className="muted small">
@@ -365,19 +418,6 @@ export function DraftFinder({ asset }: { asset: MediaAsset }) {
               label={kit ? `3 分割に組む（自分の型「${kitTemplate?.name}」）` : '3 分割に組む'}
               checked={threeBand}
               onChange={setThreeBand}
-            />
-          )}
-          {asset.kind === 'video' && (
-            <video
-              ref={videoRef}
-              className="draft-preview"
-              src={asset.url}
-              playsInline
-              controls
-              hidden={!previewAt}
-              onTimeUpdate={(e) => {
-                if (previewAt && e.currentTarget.currentTime >= previewAt.end) e.currentTarget.pause();
-              }}
             />
           )}
           <ol className="draft-list">

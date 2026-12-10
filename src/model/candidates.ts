@@ -21,14 +21,30 @@
 
 import { baselineLevels, loudnessLift, type Highlight } from './highlights';
 
-export type SignalKey = 'loud' | 'voice' | 'words' | 'chat';
+/** はじめから入っている信号。 */
+export type BuiltinSignalKey = 'loud' | 'voice' | 'words' | 'chat';
+/**
+ * 信号の名前。はじめからある 4 つのほかに、差し込みの部品（components/editor/draftExtensions.ts）が
+ * 自分の信号を足せるよう、文字列にしてある。足すときは `registerSignalLabel` で名前も登録する。
+ */
+export type SignalKey = BuiltinSignalKey | (string & {});
 
-export const SIGNAL_LABELS: Record<SignalKey, string> = {
+export const SIGNAL_LABELS: Record<string, string> = {
   loud: '音が大きくなった',
   voice: '声が高まった',
   words: '盛り上がる言葉',
   chat: 'チャットが盛り上がった',
 };
+
+/** 差し込みの部品が足した信号の、理由に出す名前。 */
+export function registerSignalLabel(key: string, label: string): void {
+  SIGNAL_LABELS[key] = label;
+}
+
+/** 理由に出す名前（知らない信号は、名前そのもの）。 */
+export function signalLabel(key: SignalKey): string {
+  return SIGNAL_LABELS[key] ?? key;
+}
 
 export interface Signal {
   key: SignalKey;
@@ -282,7 +298,7 @@ export function findCandidates(levels: Float32Array, signals: Signal[], options:
       talk: sounding / (end - start),
       score: score[p],
       signals: strengths.map((s) => s.key),
-      reason: strengths.map((s) => SIGNAL_LABELS[s.key]).join(' ＋ '),
+      reason: strengths.map((s) => signalLabel(s.key)).join(' ＋ '),
     });
   }
   return chosen.sort((a, b) => b.score - a.score);
@@ -337,9 +353,11 @@ export function rate(ratings: Rating[], rating: Rating): Rating[] {
  * 信号ごとの好み（0〜1。0.5 が「どちらでもない」）。
  * その信号が重なっていた候補のうち、良いと言われた割合。少ない評価で極端に振れないよう、1 件ずつ足して割る。
  */
-export function signalPreference(ratings: Rating[]): Record<SignalKey, number> {
-  const out: Record<SignalKey, number> = { loud: 0.5, voice: 0.5, words: 0.5, chat: 0.5 };
-  for (const key of Object.keys(out) as SignalKey[]) {
+export function signalPreference(ratings: Rating[]): Record<string, number> {
+  const out: Record<string, number> = { loud: 0.5, voice: 0.5, words: 0.5, chat: 0.5 };
+  // 差し込みの部品が足した信号も、評価に出てきたものは数える。
+  for (const r of ratings) for (const key of r.signals) if (!(key in out)) out[key] = 0.5;
+  for (const key of Object.keys(out)) {
     const with_ = ratings.filter((r) => r.signals.includes(key));
     const good = with_.filter((r) => r.good).length;
     out[key] = (good + 1) / (with_.length + 2);
@@ -362,7 +380,7 @@ export function applyRatings(candidates: Candidate[], ratings: Rating[], asset: 
   const pref = signalPreference(ratings);
   const rated = candidates.map((c): RatedCandidate => {
     const own = ratingFor(ratings, asset, c);
-    const liking = c.signals.length > 0 ? c.signals.reduce((sum, key) => sum + pref[key], 0) / c.signals.length : 0.5;
+    const liking = c.signals.length > 0 ? c.signals.reduce((sum, key) => sum + (pref[key] ?? 0.5), 0) / c.signals.length : 0.5;
     return { ...c, score: learn ? c.score * (0.5 + liking) : c.score, rated: own ? (own.good ? 'good' : 'bad') : null };
   });
   return rated.sort((a, b) => Number(a.rated === 'bad') - Number(b.rated === 'bad') || b.score - a.score);
