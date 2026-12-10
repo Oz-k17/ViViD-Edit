@@ -2054,6 +2054,8 @@ eq('空文字', wrap('', 10), ['']);
   eq('チャット: chat-downloader の JSON', C.parseChatTimes(JSON.stringify([{ time_in_seconds: 5 }, { time_in_seconds: 61.2 }])), [5, 61.2]);
   eq('チャット: テキスト（[時:分:秒]）', C.parseChatTimes('[0:01:05] a: こんにちは\n[1:02:03] b: 草\n関係ない行'), [65, 3723]);
   eq('チャット: 読めないものは空', C.parseChatTimes('なにもない'), []);
+  const yt = (ms, kind = 'liveChatTextMessageRenderer') => JSON.stringify({ replayChatItemAction: { videoOffsetTimeMsec: String(ms), actions: [{ addChatItemAction: { item: { [kind]: { message: { runs: [{ text: 'x' }] } } } } }] } });
+  eq('チャット: yt-dlp の live_chat.json（発言とスーパーチャットだけを数える）', C.parseChatTimes([yt(65000), yt(70500, 'liveChatPaidMessageRenderer'), yt(80000, 'liveChatViewerEngagementMessageRenderer')].join('\n')), [65, 70.5]);
 
   // 評価
   const asset = C.ratingAssetKey({ name: 'rec.mp4', duration: 1200.4 });

@@ -179,6 +179,7 @@ export function wordsSignal(cues: { start: number; text: string }[], seconds: nu
  * チャットのファイルから、発言の時刻（録画の頭からの秒）を取り出す。読めなければ空。
  *
  * 読める形:
+ * - yt-dlp で取った YouTube のチャット … `*.live_chat.json`（1 行 1 件）
  * - TwitchDownloader の JSON … `{ comments: [{ content_offset_seconds }] }`
  * - chat-downloader の JSON … `[{ time_in_seconds }]`（1 行 1 件の JSON Lines も）
  * - テキスト … 行の頭が `[1:23:45]` や `1:23:45` のもの
@@ -192,6 +193,17 @@ export function parseChatTimes(source: string): number[] {
   const fromItem = (item: unknown) => {
     if (!item || typeof item !== 'object') return;
     const o = item as Record<string, unknown>;
+    // yt-dlp で取った YouTube のチャット（*.live_chat.json）。発言（テキスト・スーパーチャット）だけを数える。
+    const replay = o.replayChatItemAction as { videoOffsetTimeMsec?: unknown; actions?: unknown[] } | undefined;
+    if (replay) {
+      const said = (replay.actions ?? []).some((action) => {
+        const item = (action as { addChatItemAction?: { item?: Record<string, unknown> } })?.addChatItemAction?.item;
+        return !!(item?.liveChatTextMessageRenderer || item?.liveChatPaidMessageRenderer);
+      });
+      const ms = typeof replay.videoOffsetTimeMsec === 'string' || typeof replay.videoOffsetTimeMsec === 'number' ? Number(replay.videoOffsetTimeMsec) : NaN;
+      if (said && Number.isFinite(ms)) push(ms / 1000);
+      return;
+    }
     if ('content_offset_seconds' in o) push(o.content_offset_seconds);
     else if ('time_in_seconds' in o) push(o.time_in_seconds);
     else if ('offset_seconds' in o) push(o.offset_seconds);
