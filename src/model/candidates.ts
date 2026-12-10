@@ -19,7 +19,7 @@
  * ここは計算だけ（画面にも音の読み込みにも依存しない）。
  */
 
-import { baselineLevels, loudnessLift, type Highlight } from './highlights';
+import { baselineLevels, findHighlights, loudnessLift, type Highlight } from './highlights';
 
 /** はじめから入っている信号。 */
 export type BuiltinSignalKey = 'loud' | 'voice' | 'words' | 'chat';
@@ -314,6 +314,43 @@ export function findCandidates(levels: Float32Array, signals: Signal[], options:
     });
   }
   return chosen.sort((a, b) => b.score - a.score);
+}
+
+// ---------------------------------------------------------------- もっと探す
+
+export interface CandidatePage {
+  /** 2 つ以上の信号が重なった候補（点数の高い順）。 */
+  strong: Candidate[];
+  /** 音の大きさだけの候補（`withLoud` のときだけ。重なった候補と重ならないもの）。 */
+  weak: Candidate[];
+  /** これ以上は出てこない（頼んだ数より少なかった）。 */
+  exhausted: boolean;
+}
+
+/** 音の大きさだけの候補の理由。 */
+export const LOUD_ONLY_REASON = '音が大きくなった（1 つだけ）';
+
+/**
+ * 候補を `count` 件まで出す（「もっと探す」で数を増やして呼び直す）。
+ *
+ * 選び方は 1 件ずつ点数の高い順に取っていくので、数を増やしても、前に出ていた候補はそのまま残り、後ろに足される。
+ * 2 つ以上の信号が重なる所が尽きたら、そこで止まる（弱い所で数を埋めない）。
+ * `withLoud` なら、尽きたあとを「音の大きさだけ」の候補で埋めて `count` 件まで出す（頼まれたときだけ）。
+ */
+export function candidatePage(
+  levels: Float32Array,
+  signals: Signal[],
+  options: { length: number; count: number; withLoud?: boolean },
+): CandidatePage {
+  const { length, count } = options;
+  const strong = findCandidates(levels, signals, { length, count });
+  if (!options.withLoud || strong.length >= count) return { strong, weak: [], exhausted: strong.length < count };
+  const overlaps = (a: { start: number; end: number }) => strong.some((b) => a.start < b.end && b.start < a.end);
+  const weak = findHighlights(levels, { length, count: count + strong.length })
+    .filter((h) => !overlaps(h))
+    .slice(0, count - strong.length)
+    .map((h) => ({ ...h, signals: ['loud'], reason: LOUD_ONLY_REASON }));
+  return { strong, weak, exhausted: strong.length + weak.length < count };
 }
 
 // ---------------------------------------------------------------- 「良い / 違う」の評価

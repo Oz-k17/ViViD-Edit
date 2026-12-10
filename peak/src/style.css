@@ -437,3 +437,14 @@ code {
 .pk-rough progress {
   width: 100%;
 }
+
+.pk-more {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.pk-more .ghost {
+  border: 1px dashed rgba(255, 255, 255, 0.2);
+}

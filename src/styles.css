@@ -5368,3 +5368,10 @@ input[type='radio'] {
   background: rgba(215, 242, 74, 0.1);
   font-size: 12px;
 }
+
+.draft-more {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
