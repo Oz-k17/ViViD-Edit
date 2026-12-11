@@ -5,10 +5,11 @@
  */
 
 import { withoutCaptions } from './captions';
-import { TITLE_PLACEHOLDER } from './checks';
+import { TITLE_PLACEHOLDER, VERTICAL_LIMIT_SECONDS } from './checks';
+import { sequenceDuration } from './ops';
 import type { Clip, Sequence } from './types';
 
-export type VariantKey = 'captions' | 'clean';
+export type VariantKey = 'captions' | 'clean' | 'short';
 
 export interface ExportVariant {
   key: VariantKey;
@@ -20,11 +21,46 @@ export interface ExportVariant {
 export const EXPORT_VARIANTS: ExportVariant[] = [
   { key: 'captions', label: '字幕あり', tag: 'sub' },
   { key: 'clean', label: '字幕なし', tag: 'nosub' },
+  { key: 'short', label: '3 分までに切った版（Shorts・Reels 向け）', tag: 'short' },
 ];
+
+/** 切った所で音と絵がぶつっと終わらないよう、切ったクリップに付けるフェードアウト（秒）。 */
+export const CUT_FADE_SECONDS = 0.3;
+
+/**
+ * 作品を `seconds` 秒で切る（Shorts・Reels の 3 分の上限に合わせる版）。
+ * それより後に始まるクリップは除き、またがるクリップは短くして、映像と音には短いフェードアウトを付ける。
+ * テロップは切るだけ（フェードは付けない）。
+ */
+export function trimToLength(sequence: Sequence, seconds: number): Sequence {
+  const clips: Clip[] = [];
+  for (const c of sequence.clips) {
+    if (c.start >= seconds - 1e-6) continue;
+    const end = c.start + c.duration;
+    if (end <= seconds + 1e-6) {
+      clips.push(c);
+      continue;
+    }
+    const duration = seconds - c.start;
+    const cut: Clip = { ...c, duration };
+    if (c.kind !== 'text') cut.fadeOut = Math.min(duration, Math.max(c.fadeOut, CUT_FADE_SECONDS));
+    else cut.fadeOut = Math.min(c.fadeOut, duration);
+    cut.fadeIn = Math.min(cut.fadeIn, Math.max(0, duration - cut.fadeOut));
+    clips.push(cut);
+  }
+  return { ...sequence, clips };
+}
+
+/** 「3 分までに切った版」を作る意味があるか（縦長で書き出し、3 分を超えている）。 */
+export function needsShortVersion(aspect: string, sequence: Sequence): boolean {
+  return aspect === '9:16' && sequenceDuration(sequence) > VERTICAL_LIMIT_SECONDS + 0.01;
+}
 
 /** その版で書き出すシーケンス。字幕なしは「種類＝字幕」のテロップだけを消す（見出しや飾りは残る）。 */
 export function variantSequence(sequence: Sequence, key: VariantKey): Sequence {
-  return key === 'clean' ? withoutCaptions(sequence) : sequence;
+  if (key === 'clean') return withoutCaptions(sequence);
+  if (key === 'short') return trimToLength(sequence, VERTICAL_LIMIT_SECONDS);
+  return sequence;
 }
 
 /**

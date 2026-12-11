@@ -20,6 +20,7 @@ import {
 import type { Player } from './player';
 import { withWebmDuration } from './webm';
 import { ASPECT_PRESETS, type AspectKey, type Sequence } from '../model/types';
+import { sequenceDuration } from '../model/ops';
 
 export interface ExportSettings {
   aspect: AspectKey;
@@ -112,6 +113,12 @@ export function exportFilename(name: string, aspect: string, ext: string, now = 
   return `${base}${mark}_${aspect.replace(':', 'x')}_${stamp}.${ext}`;
 }
 
+/** 書き出す長さ: 渡された作品の長さ（タイムラインより短い版もある）。測れなければ再生の長さ。 */
+function lengthOf(sequence: Sequence, player: Player): number {
+  const own = sequenceDuration(sequence);
+  return own > 0 ? Math.min(own, player.duration || own) : player.duration;
+}
+
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -167,7 +174,8 @@ export class Exporter {
     try {
       const output = await runFrameAccurateExport({
         sequence: { ...sequence, aspect: settings.aspect, width: size.width, height: size.height },
-        duration: player.duration,
+        // 渡された作品の長さで書き出す（「3 分までに切った版」は、タイムラインより短い）。
+        duration: lengthOf(sequence, player),
         fps: settings.fps,
         bitrate: Math.round(settings.bitrate * 1_000_000),
         format: settings.format,
@@ -257,8 +265,9 @@ export class Exporter {
       audioGraph.setMonitor(false);
       player.play();
 
-      while (!this.cancelled && player.playing && player.time < player.duration) {
-        onProgress(player.duration > 0 ? player.time / player.duration : 0);
+      const length = lengthOf(sequence, player);
+      while (!this.cancelled && player.playing && player.time < length) {
+        onProgress(length > 0 ? player.time / length : 0);
         await nextFrame();
       }
       await wait(250); // 最終フレームをキャプチャに乗せるための余白
@@ -283,7 +292,7 @@ export class Exporter {
 
     const recorded = new Blob(chunks, { type: picked.mime });
     // WebM は MediaRecorder が尺を書かないので、ここで補う（シークできない動画になるのを防ぐ）。
-    const blob = picked.ext === 'webm' ? await withWebmDuration(recorded, player.duration) : recorded;
+    const blob = picked.ext === 'webm' ? await withWebmDuration(recorded, lengthOf(sequence, player)) : recorded;
     return {
       blob,
       filename: exportFilename(name, settings.aspect, picked.ext, new Date(), settings.tag),

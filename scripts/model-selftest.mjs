@@ -2395,6 +2395,24 @@ eq('空文字', wrap('', 10), ['']);
   check('音の大きさだけの候補も尽きたら「これで全部」', all.exhausted && all.strong.length + all.weak.length < 20);
 }
 
+{
+  // まとめて書き出す: 3 分までに切った版
+  const B = await import('../src/model/batchExport.ts');
+  const F = await import('../src/model/factory.ts');
+  let seq = F.createSequence();
+  const v1 = seq.tracks.find((t) => t.name === 'V1');
+  const a1 = seq.tracks.find((t) => t.name === 'A1');
+  const t1 = seq.tracks.find((t) => t.name === 'T1');
+  const clip = (id, track, kind, start, duration, extra = {}) => ({ ...F.baseClip(kind, track.id), id, start, duration, ...extra });
+  seq = { ...seq, clips: [clip('v1', v1, 'video', 0, 120), clip('v2', v1, 'video', 120, 100, { fadeIn: 0.5 }), clip('a', a1, 'audio', 0, 220), clip('t', t1, 'text', 175, 10), clip('late', t1, 'text', 200, 5)] };
+  const cut = B.trimToLength(seq, 180);
+  const by = (id) => cut.clips.find((c) => c.id === id);
+  eq('3 分で切る: またがるクリップは短く・後から始まるものは除く', [by('v2').duration, by('a').duration, by('t').duration, by('late'), by('v1').duration], [60, 180, 5, undefined, 120]);
+  eq('切った映像・音には短いフェードアウト（テロップには付けない）', [by('v2').fadeOut, by('a').fadeOut, by('t').fadeOut, by('v1').fadeOut], [0.3, 0.3, 0, 0]);
+  check('3 分の版: 縦長で 3 分を超えるときだけ作る', B.needsShortVersion('9:16', seq) && !B.needsShortVersion('16:9', seq) && !B.needsShortVersion('9:16', cut));
+  eq('「3 分までに切った版」を選ぶと、そのシーケンス', B.variantSequence(seq, 'short').clips.length, 4);
+}
+
 let failed = 0;
 for (const r of results) {
   if (!r.ok) failed += 1;

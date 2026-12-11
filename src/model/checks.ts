@@ -342,7 +342,7 @@ export function timelineChecks(sequence: Sequence, measure: MeasureText): CheckI
       level: 'warn',
       time: VERTICAL_LIMIT_SECONDS,
       message: `${Math.floor(duration / 60)} 分 ${Math.round(duration % 60)} 秒あります。Shorts・Reels は 3 分までです`,
-      hint: '3 分を超えた所から後ろを削るか、2 本に分けてください（TikTok はこのままで出せます）',
+      hint: '3 分を超えた所から後ろを削るか、2 本に分けてください。「まとめて書き出す」の「3 分までに切った版」なら、元はそのままで 3 分版も作れます（TikTok はこのままで出せます）',
     });
   }
 

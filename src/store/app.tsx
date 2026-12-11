@@ -340,7 +340,7 @@ export interface Settings {
   /** 3 分割で最後に選んだレイアウト（'center' / 'face:<位置>' / 'kit:<id>'）。次の既定にする。 */
   threeBandLayout?: string;
   /** まとめて書き出すときに作るもの。 */
-  batchVariants?: ('captions' | 'clean' | 'note')[];
+  batchVariants?: ('captions' | 'clean' | 'short' | 'note')[];
 }
 
 /** 初回だけ画面幅で当たりをつける。以後はユーザーが選んだものを記憶する。 */

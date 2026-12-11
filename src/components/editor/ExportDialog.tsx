@@ -30,7 +30,7 @@ import { useEditor } from '../../store/editor';
 import { Field, Segmented, Toggle } from '../ui';
 import { Icon } from '../Icon';
 import { CheckList } from './CheckList';
-import { EXPORT_VARIANTS, captionScript, normalizeTags, postNote, titleOf, variantSequence, type VariantKey } from '../../model/batchExport';
+import { EXPORT_VARIANTS, captionScript, needsShortVersion, normalizeTags, postNote, titleOf, variantSequence, type VariantKey } from '../../model/batchExport';
 import { useEasy } from '../UiModeToggle';
 import { batchId, isResumable, markDone, remainingSteps, startBatch, type BatchRecord } from '../../model/exportProgress';
 import { loadBatchRecord, outputsStore, saveBatchRecord } from '../../store/outputs';
@@ -150,7 +150,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const [errorCode, setErrorCode] = useState<SaveErrorCode | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   // まとめて書き出す（字幕あり・なし・投稿メモ）。何を作るかとタグは、次も同じだろうから覚えておく。
-  const [batchPicks, setBatchPicks] = useState<('captions' | 'clean' | 'note')[]>(settings.batchVariants ?? ['captions', 'clean', 'note']);
+  const [batchPicks, setBatchPicks] = useState<('captions' | 'clean' | 'short' | 'note')[]>(settings.batchVariants ?? ['captions', 'clean', 'note']);
   const [tagInput, setTagInput] = useState(settings.postTags ?? '');
   const [batchStep, setBatchStep] = useState<{ index: number; total: number; label: string } | null>(null);
   const [batchSaved, setBatchSaved] = useState<string[]>([]);
@@ -403,7 +403,10 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   };
 
   /** 字幕が無ければ「字幕なし」は「字幕あり」と同じものになるので、作らない。 */
-  const batchVariants = EXPORT_VARIANTS.filter((v) => batchPicks.includes(v.key) && (v.key === 'captions' || captions > 0));
+  // 「3 分までに切った版」は、縦長で 3 分を超える作品のときだけ出す。
+  const shortable = needsShortVersion(aspect, sequence);
+  const offered = EXPORT_VARIANTS.filter((v) => (v.key === 'short' ? shortable : v.key === 'captions' || captions > 0));
+  const batchVariants = offered.filter((v) => batchPicks.includes(v.key));
   const wantNote = batchPicks.includes('note');
   const togglePick = (key: VariantKey | 'note', on: boolean) =>
     setBatchPicks((picks) => (on ? [...picks.filter((k) => k !== key), key] : picks.filter((k) => k !== key)));
@@ -785,7 +788,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
                 </div>
               )}
               <div className="chip-row wrap">
-                {EXPORT_VARIANTS.filter((v) => v.key === 'captions' || captions > 0).map((v) => (
+                {offered.map((v) => (
                   <Toggle key={v.key} label={v.label} checked={batchPicks.includes(v.key)} onChange={(on) => togglePick(v.key, on)} />
                 ))}
                 <Toggle label="投稿メモ（タイトル・タグ・字幕の全文）" checked={wantNote} onChange={(on) => togglePick('note', on)} />
