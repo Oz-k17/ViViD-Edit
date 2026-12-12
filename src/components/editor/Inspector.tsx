@@ -12,11 +12,11 @@ import { NestSceneSplit } from './NestSceneSplit';
 import { NestHighlights } from './NestHighlights';
 import { captureKit } from '../../model/kit';
 import { goldenBands } from '../../model/layout';
-import { cutRanges, removeRanges, removeRangesInNest, tempoOptions, type TimeRange } from '../../model/tempo';
+import { cutRanges, removeRanges, removeRangesInNest, type TimeRange } from '../../model/tempo';
 import { renderAudioMix } from '../../engine/offline-export';
 import { usedSourceRange } from '../../model/analysisEdits';
 import { analyzeLoudness, type LoudnessTrack } from '../../analysis/audio/loudness';
-import { planJetCut } from '../../analysis/audio/silence';
+import { tempoPlan, voiceFeatures, type FeatureTrack } from '../../engine/tempoPlan';
 import { partnerOf, separateSound, unlinkClips } from '../../model/links';
 import { canJoin, flattenNests, joinClips, nestClips, nestedLength, unnestClip } from '../../model/nest';
 import { clipsOnTrack } from '../../model/ops';
@@ -2278,9 +2278,16 @@ const TEMPO_LIMIT_SECONDS = 20 * 60;
 function TempoSection({ clip }: { clip: Clip }) {
   const { apply, sequence } = useEditor();
   const [amount, setAmount] = useState(0.5);
-  const [measured, setMeasured] = useState<{ key: string; track: LoudnessTrack; offset: number; nested?: Sequence } | null>(
-    null,
-  );
+  const [measured, setMeasured] = useState<{
+    key: string;
+    track: LoudnessTrack;
+    offset: number;
+    nested?: Sequence;
+    /** 声だけを見るときの、声らしさの列（重いので、選んだときだけ作る）。 */
+    features: FeatureTrack | null;
+  } | null>(null);
+  // BGM・ゲームの音が混ざった録画では、音の大きさだけでは間が見つからない。そのときは声らしさで見る（engine/tempoPlan.ts）。
+  const [voiceOnly, setVoiceOnly] = useState(false);
   // まとめたクリップ（3 分割など）は、中身を混ぜた音で測り、中身を丸ごと詰める。
   const isNest = clip.kind === 'nest';
   /** 素材の秒として扱うための形。まとめたクリップは、頭からの秒を素材の秒とみなす。 */
@@ -2295,9 +2302,10 @@ function TempoSection({ clip }: { clip: Clip }) {
   const range = isNest ? { from: 0, to: clip.duration } : usedSourceRange(clip);
   const key = `${clip.id}:${clip.mediaId}:${clip.sourceIn.toFixed(3)}:${range.from.toFixed(3)}:${range.to.toFixed(3)}`;
   // 中に入って直したあとは、測り直す（中身が変わると間の位置も変わる）。
-  const ready = measured?.key === key && (!isNest || measured.nested === clip.nested) ? measured : null;
+  const ready =
+    measured?.key === key && (!isNest || measured.nested === clip.nested) && !!measured.features === voiceOnly ? measured : null;
 
-  const measure = async () => {
+  const measure = async (withVoice = voiceOnly) => {
     if (!clip.mediaId && !isNest) return;
     if (range.to - range.from > TEMPO_LIMIT_SECONDS) {
       setState('tooLong');
@@ -2311,14 +2319,16 @@ function TempoSection({ clip }: { clip: Clip }) {
         const alone = flattenNests({ ...sequence, clips: [{ ...clip, start: 0 }] });
         const mix = await renderAudioMix(alone, clip.duration);
         if (!mix) throw new Error('mix');
-        setMeasured({ key, track: analyzeLoudness(mix), offset: 0, nested: clip.nested });
+        const track = analyzeLoudness(mix);
+        setMeasured({ key, track, offset: 0, nested: clip.nested, features: withVoice ? voiceFeatures(mix, track) : null });
         setState('idle');
         return;
       }
       if (!clip.mediaId) return;
       const decoded = await decodeAssetAudioRange(clip.mediaId, range.from, range.to);
       if (!decoded) throw new Error('decode');
-      setMeasured({ key, track: analyzeLoudness(decoded.buffer), offset: decoded.start });
+      const track = analyzeLoudness(decoded.buffer);
+      setMeasured({ key, track, offset: decoded.start, features: withVoice ? voiceFeatures(decoded.buffer, track) : null });
       setState('idle');
     } catch {
       setState('failed');
@@ -2326,11 +2336,11 @@ function TempoSection({ clip }: { clip: Clip }) {
   };
 
   /** 残す範囲（素材の秒）。 */
+  const plan = useMemo(() => (ready ? tempoPlan(ready.track, amount, ready.features) : null), [ready, amount]);
   const keep = useMemo<TimeRange[] | null>(() => {
-    if (!ready) return null;
-    const plan = planJetCut(ready.track, { mode: 'level', ...tempoOptions(amount) });
+    if (!ready || !plan) return null;
     return plan.keep.map((r) => ({ start: r.start + ready.offset, end: r.end + ready.offset }));
-  }, [ready, amount]);
+  }, [ready, plan]);
   const cuts = useMemo(() => (keep ? cutRanges(asSource(clip), keep) : []), [clip, keep]);
   const removed = cuts.reduce((sum, c) => sum + c.end - c.start, 0);
 
@@ -2362,7 +2372,7 @@ function TempoSection({ clip }: { clip: Clip }) {
             desc="しゃべっていない所（音の無い間）を探して切り取り、前後を詰めます。まず間を調べ、どれだけ詰めるかはつまみで決めます。"
             demo={() => <TimelineDemo kind="tempo" />}
           >
-            <button type="button" className="wide" onClick={measure} disabled={state === 'measuring'}>
+            <button type="button" className="wide" onClick={() => void measure()} disabled={state === 'measuring'}>
               {state === 'measuring' ? '音を調べています…' : '間を調べる'}
             </button>
           </Hint>
@@ -2378,16 +2388,33 @@ function TempoSection({ clip }: { clip: Clip }) {
               onReset={() => setAmount(0.5)}
             />
             <p className="muted small">
-              {cuts.length === 0
-                ? 'この強さでは、詰める間はありません。'
-                : `${cuts.length} か所・${removed.toFixed(1)} 秒詰まります（${clip.duration.toFixed(1)} 秒 → ${(clip.duration - removed).toFixed(1)} 秒）`}
+              {plan?.noSpeechFound
+                ? '声が見つかりませんでした（音楽だけの所かもしれません）。「声だけを見る」を外すと、音の大きさで探します。'
+                : cuts.length === 0
+                  ? 'この強さでは、詰める間はありません。'
+                  : `${cuts.length} か所・${removed.toFixed(1)} 秒詰まります（${clip.duration.toFixed(1)} 秒 → ${(clip.duration - removed).toFixed(1)} 秒）`}
             </p>
+            {!voiceOnly && removed < clip.duration * 0.03 && (
+              <p className="muted small tempo-voice-hint">
+                間がほとんど見つかりません。BGM やゲームの音が入っている録画なら、下の「声だけを見る」を入れると見つかりやすくなります。
+              </p>
+            )}
             <button type="button" className="wide primary" onClick={run} disabled={cuts.length === 0}>
               間を詰める
             </button>
           </>
         )}
       </ButtonField>
+      <Toggle
+        label="声だけを見る（BGM・ゲームの音が入った録画）"
+        checked={voiceOnly}
+        disabled={state === 'measuring'}
+        onChange={(on) => {
+          setVoiceOnly(on);
+          // 調べたあとに切り替えたら、その見方で調べ直す（声らしさの計算は、選んだときだけ）。
+          if (measured) void measure(on);
+        }}
+      />
       {state === 'failed' && <p className="muted small">音を読めませんでした。</p>}
       {state === 'tooLong' && <p className="muted small">20 分より長いクリップは調べません。分割してからお試しください。</p>}
       {!done && (

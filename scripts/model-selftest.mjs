@@ -2413,6 +2413,23 @@ eq('空文字', wrap('', 10), ['']);
   eq('「3 分までに切った版」を選ぶと、そのシーケンス', B.variantSequence(seq, 'short').clips.length, 4);
 }
 
+{
+  // 間を詰める: 音の大きさだけ / 声だけを見る（tempoPlan）
+  const TP = await import('../src/engine/tempoPlan.ts');
+  const L = await import('../src/analysis/audio/loudness.ts');
+  const sr = 16000;
+  const len = sr * 4;
+  // 0〜1 秒と 3〜4 秒に音、間は 2 秒（声ではない一定の音）
+  const data = new Float32Array(len);
+  for (let i = 0; i < len; i++) { const t = i / sr; data[i] = (t < 1 || t >= 3) ? 0.3 * Math.sin(2 * Math.PI * 220 * t) : 0; }
+  const buf = { sampleRate: sr, length: len, numberOfChannels: 1, duration: len / sr, getChannelData: () => data };
+  const track = L.analyzeLoudness(buf);
+  const level = TP.tempoPlan(track, 0.5, null);
+  check('声らしさの列が無ければ、音の大きさだけで見る（間の 2 秒を見つける）', level.usedMode === 'level' && level.removed > 1.5, `${level.usedMode} ${level.removed}`);
+  const voice = TP.tempoPlan(track, 0.5, TP.voiceFeatures(buf, track));
+  check('声だけを見るときは speech で見る（声らしくない一定の音だけなら、何もしない）', voice.usedMode === 'speech' && voice.noSpeechFound && voice.removed === 0, `${voice.usedMode} ${voice.noSpeechFound} ${voice.removed}`);
+}
+
 let failed = 0;
 for (const r of results) {
   if (!r.ok) failed += 1;
