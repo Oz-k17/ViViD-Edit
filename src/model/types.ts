@@ -100,7 +100,9 @@ export type TextAlign = 'left' | 'center' | 'right';
 export type TextAnimation =
   | 'none'
   | 'fade'
+  | 'rise'
   | 'pop'
+  | 'stretch'
   | 'slideUp'
   | 'slideDown'
   | 'slideLeft'
@@ -355,7 +357,9 @@ export const TEXT_FIT_LABELS: Record<TextFit, string> = {
 export const TEXT_ANIMATION_LABELS: Record<TextAnimation, string> = {
   none: 'なし',
   fade: 'フェード',
+  rise: 'ふわっと',
   pop: 'ポップ',
+  stretch: 'ぷるん',
   slideUp: '下から',
   slideDown: '上から',
   slideLeft: '右から',

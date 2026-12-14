@@ -1,5 +1,5 @@
 import { DEFAULT_TEXT } from './model/factory';
-import { DEFAULT_TEXT_FRAME, type TextProps } from './model/types';
+import { DEFAULT_TEXT_FRAME, MOTION_EFFECTS, type Effect, type EffectType, type TextProps } from './model/types';
 
 export const FONT_OPTIONS = [
   { value: '"Noto Sans JP", system-ui, sans-serif', label: 'Noto Sans JP（標準）' },
@@ -413,11 +413,47 @@ export const TEXT_PRESETS: TextPreset[] = [
 
 export const SPEED_PRESETS = [0.25, 0.5, 1, 1.5, 2, 3];
 
-export const LOOK_PRESETS: { key: string; label: string; effects: { type: string; intensity: number }[] }[] = [
-  { key: 'none', label: 'オリジナル', effects: [] },
-  { key: 'vivid', label: 'ビビッド', effects: [{ type: 'saturate', intensity: 0.72 }, { type: 'contrast', intensity: 0.6 }] },
-  { key: 'clean', label: 'クリア', effects: [{ type: 'brightness', intensity: 0.6 }, { type: 'saturate', intensity: 0.56 }] },
-  { key: 'film', label: 'フィルム', effects: [{ type: 'sepia', intensity: 0.2 }, { type: 'contrast', intensity: 0.62 }] },
-  { key: 'mono', label: 'モノクロ', effects: [{ type: 'grayscale', intensity: 1 }, { type: 'contrast', intensity: 0.6 }] },
-  { key: 'dream', label: 'ドリーム', effects: [{ type: 'blur', intensity: 0.06 }, { type: 'brightness', intensity: 0.56 }] },
+export interface LookPreset {
+  key: string;
+  label: string;
+  /** 見本のそばに出す、使いどころの一言。 */
+  hint: string;
+  effects: { type: EffectType; intensity: number }[];
+}
+
+/**
+ * 色味のおまかせ。どれも色のエフェクトの組み合わせで、強さは「当てたまま使える」所に合わせてある。
+ * 強さの意味は renderer の effectFilter（明るさ・コントラストは 0.4 + 強さ × 1.2 倍、彩度は 強さ × 2 倍）。
+ */
+export const LOOK_PRESETS: LookPreset[] = [
+  { key: 'none', label: 'オリジナル', hint: '色のエフェクトを外して、元の色に戻します（寄る・揺らすなどの動きは残します）。', effects: [] },
+  { key: 'vivid', label: 'ビビッド', hint: '色を濃く、メリハリを強く。ゲーム画面や料理を鮮やかに。', effects: [{ type: 'saturate', intensity: 0.72 }, { type: 'contrast', intensity: 0.6 }] },
+  { key: 'clean', label: 'クリア', hint: '少し明るく、色を少しだけ濃く。暗めに撮れた顔出しに。', effects: [{ type: 'brightness', intensity: 0.6 }, { type: 'saturate', intensity: 0.56 }] },
+  { key: 'warm', label: 'あたたかい', hint: 'ほんのり黄みを足して明るく。日常・カフェ・夕方の雰囲気に。', effects: [{ type: 'sepia', intensity: 0.18 }, { type: 'saturate', intensity: 0.6 }, { type: 'brightness', intensity: 0.55 }] },
+  { key: 'soft', label: '淡い', hint: 'コントラストと色を抑えて、ふんわり明るく。エモい・落ち着いた場面に。', effects: [{ type: 'contrast', intensity: 0.42 }, { type: 'brightness', intensity: 0.58 }, { type: 'saturate', intensity: 0.4 }] },
+  { key: 'film', label: 'フィルム', hint: '少し色あせて締まった、昔のフィルムのような色に。', effects: [{ type: 'sepia', intensity: 0.2 }, { type: 'contrast', intensity: 0.62 }] },
+  { key: 'mono', label: 'モノクロ', hint: '白黒にして、少しメリハリを付けます。回想・真面目な場面に。', effects: [{ type: 'grayscale', intensity: 1 }, { type: 'contrast', intensity: 0.6 }] },
+  { key: 'dream', label: 'ドリーム', hint: 'うっすらぼかして明るく。夢・妄想の場面に。', effects: [{ type: 'blur', intensity: 0.06 }, { type: 'brightness', intensity: 0.56 }] },
 ];
+
+/**
+ * ルックを当てる。入れ替えるのは**色のエフェクトだけ**で、寄る・揺らす・周りを暗く（動き）はそのまま残す。
+ * （前は全部を置き換えていたので、ルックを選ぶと付けておいた「一瞬寄る」まで消えていた。）
+ */
+export function applyLook(effects: Effect[], look: LookPreset, newId: () => string): Effect[] {
+  return [
+    ...effects.filter((e) => MOTION_EFFECTS.includes(e.type)),
+    ...look.effects.map((e) => ({ id: newId(), type: e.type, intensity: e.intensity })),
+  ];
+}
+
+/** いまの色のエフェクトが、どのルックそのままか（並び順は問わない。動きは見ない）。 */
+export function activeLook(effects: Effect[]): string | null {
+  const color = effects.filter((e) => !MOTION_EFFECTS.includes(e.type) && !e.timing);
+  const hit = LOOK_PRESETS.find(
+    (look) =>
+      look.effects.length === color.length &&
+      look.effects.every((le) => color.some((e) => e.type === le.type && Math.abs(e.intensity - le.intensity) < 0.005)),
+  );
+  return hit?.key ?? null;
+}

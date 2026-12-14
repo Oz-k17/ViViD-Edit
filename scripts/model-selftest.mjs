@@ -1986,6 +1986,50 @@ eq('空文字', wrap('', 10), ['']);
   check('空のグループは無い', TEXT_PRESET_GROUPS.every((g) => TEXT_PRESETS.some((p) => p.group === g.key)));
 }
 
+// ---- 色味（ルック）: 色だけを入れ替えて、動きは残す ----
+{
+  const { LOOK_PRESETS, applyLook, activeLook } = await import('../src/presets.ts');
+  const { MOTION_EFFECTS, EFFECT_META } = await import('../src/model/types.ts');
+  let n = 0;
+  const id = () => `t${n++}`;
+  const punch = { id: 'z', type: 'zoom', intensity: 0.3, timing: { start: 0, duration: 0.3, attack: 0.05, release: 0.22 } };
+  const old = [punch, { id: 'b', type: 'blur', intensity: 0.5 }];
+  const vivid = LOOK_PRESETS.find((l) => l.key === 'vivid');
+  const after = applyLook(old, vivid, id);
+  check('ルックを当てても、付けておいた「一瞬寄る」は残る', after.some((e) => e.id === 'z' && e.timing));
+  check('ルックを当てると、前の色のエフェクトは外れる', !after.some((e) => e.type === 'blur'));
+  check('ルックを当てると、そのルックの色が入る', vivid.effects.every((le) => after.some((e) => e.type === le.type && e.intensity === le.intensity)));
+  check('オリジナルに戻すと、色は全部外れて動きだけ残る', applyLook(after, LOOK_PRESETS[0], id).every((e) => MOTION_EFFECTS.includes(e.type)));
+  check('当てたルックが「選んでいる」と分かる', activeLook(after) === 'vivid');
+  check('色が何もなければ「オリジナル」', activeLook([punch]) === 'none');
+  check('強さを動かしたら、どのルックでもない', activeLook(after.map((e) => (e.type === 'saturate' ? { ...e, intensity: 0.9 } : e))) === null);
+  const keys = LOOK_PRESETS.map((l) => l.key);
+  check('ルックの名前（保存用）は重ならない', new Set(keys).size === keys.length);
+  check('ルックは色のエフェクトだけでできている', LOOK_PRESETS.every((l) => l.effects.every((e) => EFFECT_META[e.type] && !MOTION_EFFECTS.includes(e.type))));
+  check('ルックの組み合わせは、互いに見分けられる（同じ中身が 2 つ無い）', new Set(LOOK_PRESETS.map((l) => JSON.stringify([...l.effects].sort((a, b) => a.type.localeCompare(b.type))))).size === LOOK_PRESETS.length);
+}
+
+// ---- 入場アニメーション: ふわっと・ぷるん ----
+{
+  const R = await import('../src/engine/renderer.ts');
+  const { DEFAULT_TEXT } = await import('../src/model/factory.ts');
+  const { TEXT_ANIMATION_LABELS } = await import('../src/model/types.ts');
+  const { TEXT_PRESETS } = await import('../src/presets.ts');
+  const t = (animation) => ({ ...DEFAULT_TEXT, animation, animationDuration: 0.4 });
+  const rise0 = R.textAnimation(t('rise'), 0.02, 3);
+  const rise1 = R.textAnimation(t('rise'), 1, 3);
+  check('ふわっと: 出はじめは少し下にいて、薄い', rise0.offsetY > 20 && rise0.offsetY <= 36 && rise0.alpha < 0.2);
+  check('ふわっと: 出きったら元の位置で、はっきり見える', rise1.offsetY === 0 && rise1.alpha === 1);
+  check('ふわっと: 動く量は「下から」より小さい（字幕の邪魔をしない）', rise0.offsetY < R.textAnimation(t('slideUp'), 0.02, 3).offsetY);
+  const st = [0.02, 0.1, 0.2, 0.3].map((x) => R.textAnimation(t('stretch'), x, 3));
+  check('ぷるん: 出はじめは縦につぶれて横に広い', st[0].stretchY < 0.5 && st[0].stretchX > 1.1);
+  check('ぷるん: 途中で縦に行き過ぎる（伸びる）', st.some((a) => a.stretchY > 1.05 && a.stretchX < 1));
+  const st1 = R.textAnimation(t('stretch'), 1, 3);
+  check('ぷるん: 出きったら元の形', st1.stretchX === 1 && st1.stretchY === 1);
+  check('ほかの動きは、形を変えない', ['fade', 'pop', 'zoom', 'slideUp', 'shake'].every((a) => { const x = R.textAnimation(t(a), 0.1, 3); return x.stretchX === 1 && x.stretchY === 1; }));
+  check('どのスタイルの動きにも、名前がある', TEXT_PRESETS.every((p) => TEXT_ANIMATION_LABELS[p.text.animation]));
+}
+
 // ---- 字幕が潰れていないか・小さすぎないか・話者が決まっているか ----
 {
   const { timelineChecks, strokeRatio, STROKE_CRUSH_RATIO } = await import('../src/model/checks.ts');

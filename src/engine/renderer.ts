@@ -611,9 +611,12 @@ function wrapContent(
   return lines;
 }
 
-interface TextAnim {
+export interface TextAnim {
   alpha: number;
   scale: number;
+  /** 横・縦だけにかける伸び縮み（ぷるん）。1 なら形はそのまま。 */
+  stretchX: number;
+  stretchY: number;
   offsetX: number;
   offsetY: number;
   visibleChars: number | null;
@@ -624,8 +627,8 @@ interface TextAnim {
   reveal: number | null;
 }
 
-function textAnimation(text: TextProps, local: number, duration: number): TextAnim {
-  const anim: TextAnim = { alpha: 1, scale: 1, offsetX: 0, offsetY: 0, visibleChars: null, reveal: null };
+export function textAnimation(text: TextProps, local: number, duration: number): TextAnim {
+  const anim: TextAnim = { alpha: 1, scale: 1, stretchX: 1, stretchY: 1, offsetX: 0, offsetY: 0, visibleChars: null, reveal: null };
   const inDur = Math.max(0.05, Math.min(text.animationDuration, duration / 2));
   const outDur = Math.min(0.25, duration / 2);
   const tIn = Math.max(0, Math.min(1, local / inDur));
@@ -648,6 +651,19 @@ function textAnimation(text: TextProps, local: number, duration: number): TextAn
       const bounce = tIn >= 1 ? 1 : 1 - Math.pow(2, -9 * tIn) * Math.abs(Math.cos(tIn * Math.PI * 2.4));
       anim.offsetY = (1 - bounce) * -140;
       anim.alpha = Math.min(1, tIn * 3, tOut * 2);
+      break;
+    }
+    case 'rise':
+      // 字幕向けの控えめな入り。少しだけ浮き上がりながら出る（大きく動かないので読む邪魔をしない）。
+      anim.offsetY = (1 - ease) * 36;
+      anim.alpha = Math.min(tIn, tOut);
+      break;
+    case 'stretch': {
+      // つぶれた形から縦に伸びて、行き過ぎて戻る。縦が縮むほど横に広げて、量（面積）が変わって見えないようにする。
+      const grow = tIn >= 1 ? 1 : 1 - Math.exp(-7 * tIn) * Math.cos(tIn * Math.PI * 3.2);
+      anim.stretchY = Math.max(0.05, grow);
+      anim.stretchX = 1 + (1 - grow) * 0.35;
+      anim.alpha = Math.min(1, tIn * 4, tOut * 2);
       break;
     }
     case 'slideUp':
@@ -772,7 +788,7 @@ function drawTextClip(
 
   ctx.translate(cx, cy);
   ctx.rotate((clip.rotate * Math.PI) / 180);
-  ctx.scale(anim.scale, anim.scale);
+  ctx.scale(anim.scale * anim.stretchX, anim.scale * anim.stretchY);
   ctx.globalAlpha = alpha;
 
   const padX = fontSize * 0.34;

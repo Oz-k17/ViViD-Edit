@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type MutableRefObject, type Synth
 import { EMOJI_FOLDER, formatTime, mediaRegistry } from '../../engine/media';
 import { player } from '../../engine/player';
 import { canvasFilterSupported, defaultCrop, unsupportedEffectTypes } from '../../engine/renderer';
-import { LOOK_PRESETS, SPEED_PRESETS, TEXT_PRESETS, TEXT_PRESET_GROUPS } from '../../presets';
+import { LOOK_PRESETS, SPEED_PRESETS, activeLook, applyLook, TEXT_PRESETS, TEXT_PRESET_GROUPS } from '../../presets';
 import { FPS_OPTIONS, nearestFpsOption, removeClips } from '../../model/ops';
 import { DEFAULT_TEXT, uid } from '../../model/factory';
 import { buildThreeBand, relayoutThreeBand } from '../../model/threeBand';
@@ -73,6 +73,7 @@ import { TRANSITION_ICON } from './transitionIcon';
 import { TransitionHint, TransitionName } from './TransitionPicker';
 import { Hint } from '../Hint';
 import { EffectDemo, TextDemo, ThreeBandDemo, TimelineDemo } from '../demos';
+import { InspectorSection } from './InspectorSection';
 
 type TabKey = 'props' | 'effects' | 'text' | 'emoji' | 'auto';
 
@@ -682,7 +683,12 @@ function PropsTab({ clip }: { clip: Clip }) {
       </p>
 
       {clip.kind !== 'text' && (
-        <>
+        <InspectorSection
+          id="props.play"
+          title="再生と音"
+          defaultOpen
+          summary={`${clip.speed}× ・ ${soundClip.muted ? 'ミュート' : `音量 ${Math.round(soundClip.volume * 100)}%`}`}
+        >
           <Field label="速度">
             <div className="chip-row wrap">
               {SPEED_PRESETS.map((speed) => (
@@ -739,229 +745,188 @@ function PropsTab({ clip }: { clip: Clip }) {
               </button>
             )
           )}
-        </>
+        </InspectorSection>
       )}
 
-      <Field label="大きさ">
-        <Slider
-          value={clip.scale}
-          min={0.1}
-          max={4}
-          onChange={(scale) => patch({ scale }, 'scale')}
-          format={(v) => `${v.toFixed(2)}×`}
-          onReset={() => patch({ scale: 1 })}
-        />
-      </Field>
-      <div className="two-col">
-        <Field label="左右の位置">
-          <Slider
-            value={clip.x}
-            min={-1}
-            max={1}
-            onChange={(x) => patch({ x }, 'x')}
-            format={(v) => v.toFixed(2)}
-            onReset={() => patch({ x: 0 })}
-          />
-        </Field>
-        <Field label="上下の位置">
-          <Slider
-            value={clip.y}
-            min={-1}
-            max={1}
-            onChange={(y) => patch({ y }, 'y')}
-            format={(v) => v.toFixed(2)}
-            onReset={() => patch({ y: 0 })}
-          />
-        </Field>
-      </div>
-      <div className="two-col">
-        <Field label="フェードイン" hint="秒">
-          <Slider
-            value={clip.fadeIn}
-            min={0}
-            max={3}
-            step={0.05}
-            onChange={(fadeIn) => patch({ fadeIn }, 'fadeIn')}
-            format={(v) => `${v.toFixed(2)}s`}
-            onReset={() => patch({ fadeIn: 0 })}
-          />
-        </Field>
-        <Field label="フェードアウト" hint="秒">
-          <Slider
-            value={clip.fadeOut}
-            min={0}
-            max={3}
-            step={0.05}
-            onChange={(fadeOut) => patch({ fadeOut }, 'fadeOut')}
-            format={(v) => `${v.toFixed(2)}s`}
-            onReset={() => patch({ fadeOut: 0 })}
-          />
-        </Field>
-      </div>
-
-      {easy ? (
-        <details className="more-settings">
-          <summary>くわしい設定（透明度・回転・切り抜きなど）</summary>
-      <Field label="濃さ（下げると透ける）">
-        <Slider
-          value={clip.opacity}
-          min={0}
-          max={1}
-          onChange={(opacity) => patch({ opacity }, 'opacity')}
-          format={(v) => `${Math.round(v * 100)}%`}
-          onReset={() => patch({ opacity: 1 })}
-        />
-      </Field>
-      <Field label="回転">
-        <Slider
-          value={clip.rotate}
-          min={-180}
-          max={180}
-          step={1}
-          onChange={(rotate) => patch({ rotate }, 'rotate')}
-          format={(v) => `${v.toFixed(0)}°`}
-          onReset={() => patch({ rotate: 0 })}
-        />
-      </Field>
-
-      {visual && (
-        <>
-          <hr />
-          <Field label="画角への収め方">
-            <Segmented<'cover' | 'contain'>
-              value={clip.fit}
-              options={[
-                { value: 'cover', label: '全画面' },
-                { value: 'contain', label: '全体表示' },
-              ]}
-              onChange={(fit) => patch({ fit })}
+      {clip.kind !== 'audio' && (
+        <InspectorSection
+          id="props.place"
+          title="大きさと位置"
+          defaultOpen
+          summary={[
+            `${clip.scale.toFixed(2)}×`,
+            clip.x !== 0 || clip.y !== 0 ? `位置 ${clip.x.toFixed(2)}, ${clip.y.toFixed(2)}` : '中央',
+            clip.rotate !== 0 ? `${clip.rotate.toFixed(0)}°` : '',
+            visual ? (clip.fit === 'cover' ? '全画面' : '全体表示') : '',
+          ]
+            .filter(Boolean)
+            .join(' ・ ')}
+        >
+          <Field label="大きさ">
+            <Slider
+              value={clip.scale}
+              min={0.1}
+              max={4}
+              onChange={(scale) => patch({ scale }, 'scale')}
+              format={(v) => `${v.toFixed(2)}×`}
+              onReset={() => patch({ scale: 1 })}
             />
           </Field>
-
-          <Toggle
-            label="背景ぼかしで余白を埋める"
-            checked={clip.bgBlur.enabled}
-            onChange={(enabled) => patch({ bgBlur: { ...clip.bgBlur, enabled } })}
-          />
-          {clip.bgBlur.enabled && (
-            <div className="two-col">
-              <Field label="ぼかし強さ">
-                <Slider
-                  value={clip.bgBlur.strength}
-                  min={0.01}
-                  max={0.15}
-                  step={0.005}
-                  onChange={(strength) => patch({ bgBlur: { ...clip.bgBlur, strength } }, 'blurStrength')}
-                  format={(v) => `${Math.round(v * 100)}`}
-                  onReset={() => patch({ bgBlur: { ...clip.bgBlur, strength: DEFAULT_BG_BLUR.strength } })}
-                />
-              </Field>
-              <Field label="拡大率">
-                <Slider
-                  value={clip.bgBlur.zoom}
-                  min={1}
-                  max={2}
-                  step={0.05}
-                  onChange={(zoom) => patch({ bgBlur: { ...clip.bgBlur, zoom } }, 'blurZoom')}
-                  format={(v) => `${v.toFixed(2)}×`}
-                  onReset={() => patch({ bgBlur: { ...clip.bgBlur, zoom: DEFAULT_BG_BLUR.zoom } })}
-                />
-              </Field>
-            </div>
-          )}
-
-          <hr />
-          <ThreeBandSection clip={clip} />
-
-          <hr />
-          <CropSection clip={clip} />
-
-          <hr />
-          <TransitionControls clip={clip} />
-        </>
-      )}
-        </details>
-      ) : (
-        <>
-      <Field label="不透明度">
-        <Slider
-          value={clip.opacity}
-          min={0}
-          max={1}
-          onChange={(opacity) => patch({ opacity }, 'opacity')}
-          format={(v) => `${Math.round(v * 100)}%`}
-          onReset={() => patch({ opacity: 1 })}
-        />
-      </Field>
-      <Field label="回転">
-        <Slider
-          value={clip.rotate}
-          min={-180}
-          max={180}
-          step={1}
-          onChange={(rotate) => patch({ rotate }, 'rotate')}
-          format={(v) => `${v.toFixed(0)}°`}
-          onReset={() => patch({ rotate: 0 })}
-        />
-      </Field>
-
-      {visual && (
-        <>
-          <hr />
-          <Field label="画角への収め方">
-            <Segmented<'cover' | 'contain'>
-              value={clip.fit}
-              options={[
-                { value: 'cover', label: '全画面' },
-                { value: 'contain', label: '全体表示' },
-              ]}
-              onChange={(fit) => patch({ fit })}
+          <div className="two-col">
+            <Field label="左右の位置">
+              <Slider
+                value={clip.x}
+                min={-1}
+                max={1}
+                onChange={(x) => patch({ x }, 'x')}
+                format={(v) => v.toFixed(2)}
+                onReset={() => patch({ x: 0 })}
+              />
+            </Field>
+            <Field label="上下の位置">
+              <Slider
+                value={clip.y}
+                min={-1}
+                max={1}
+                onChange={(y) => patch({ y }, 'y')}
+                format={(v) => v.toFixed(2)}
+                onReset={() => patch({ y: 0 })}
+              />
+            </Field>
+          </div>
+          <Field label="回転">
+            <Slider
+              value={clip.rotate}
+              min={-180}
+              max={180}
+              step={1}
+              onChange={(rotate) => patch({ rotate }, 'rotate')}
+              format={(v) => `${v.toFixed(0)}°`}
+              onReset={() => patch({ rotate: 0 })}
             />
           </Field>
-
-          <Toggle
-            label="背景ぼかしで余白を埋める"
-            checked={clip.bgBlur.enabled}
-            onChange={(enabled) => patch({ bgBlur: { ...clip.bgBlur, enabled } })}
-          />
-          {clip.bgBlur.enabled && (
-            <div className="two-col">
-              <Field label="ぼかし強さ">
-                <Slider
-                  value={clip.bgBlur.strength}
-                  min={0.01}
-                  max={0.15}
-                  step={0.005}
-                  onChange={(strength) => patch({ bgBlur: { ...clip.bgBlur, strength } }, 'blurStrength')}
-                  format={(v) => `${Math.round(v * 100)}`}
-                  onReset={() => patch({ bgBlur: { ...clip.bgBlur, strength: DEFAULT_BG_BLUR.strength } })}
+          {visual && (
+            <>
+              <Field label="画角への収め方">
+                <Segmented<'cover' | 'contain'>
+                  value={clip.fit}
+                  options={[
+                    { value: 'cover', label: '全画面' },
+                    { value: 'contain', label: '全体表示' },
+                  ]}
+                  onChange={(fit) => patch({ fit })}
                 />
               </Field>
-              <Field label="拡大率">
-                <Slider
-                  value={clip.bgBlur.zoom}
-                  min={1}
-                  max={2}
-                  step={0.05}
-                  onChange={(zoom) => patch({ bgBlur: { ...clip.bgBlur, zoom } }, 'blurZoom')}
-                  format={(v) => `${v.toFixed(2)}×`}
-                  onReset={() => patch({ bgBlur: { ...clip.bgBlur, zoom: DEFAULT_BG_BLUR.zoom } })}
-                />
-              </Field>
-            </div>
+              <Toggle
+                label="背景ぼかしで余白を埋める"
+                checked={clip.bgBlur.enabled}
+                onChange={(enabled) => patch({ bgBlur: { ...clip.bgBlur, enabled } })}
+              />
+              {clip.bgBlur.enabled && (
+                <div className="two-col">
+                  <Field label="ぼかし強さ">
+                    <Slider
+                      value={clip.bgBlur.strength}
+                      min={0.01}
+                      max={0.15}
+                      step={0.005}
+                      onChange={(strength) => patch({ bgBlur: { ...clip.bgBlur, strength } }, 'blurStrength')}
+                      format={(v) => `${Math.round(v * 100)}`}
+                      onReset={() => patch({ bgBlur: { ...clip.bgBlur, strength: DEFAULT_BG_BLUR.strength } })}
+                    />
+                  </Field>
+                  <Field label="拡大率">
+                    <Slider
+                      value={clip.bgBlur.zoom}
+                      min={1}
+                      max={2}
+                      step={0.05}
+                      onChange={(zoom) => patch({ bgBlur: { ...clip.bgBlur, zoom } }, 'blurZoom')}
+                      format={(v) => `${v.toFixed(2)}×`}
+                      onReset={() => patch({ bgBlur: { ...clip.bgBlur, zoom: DEFAULT_BG_BLUR.zoom } })}
+                    />
+                  </Field>
+                </div>
+              )}
+            </>
           )}
+        </InspectorSection>
+      )}
 
-          <hr />
+      <InspectorSection
+        id="props.fade"
+        title={clip.kind === 'audio' ? 'フェード' : 'フェードと透明度'}
+        defaultOpen={!easy}
+        summary={[
+          clip.fadeIn > 0 || clip.fadeOut > 0 ? `入 ${clip.fadeIn.toFixed(1)}s / 出 ${clip.fadeOut.toFixed(1)}s` : 'フェードなし',
+          clip.kind !== 'audio' && clip.opacity < 1 ? `濃さ ${Math.round(clip.opacity * 100)}%` : '',
+        ]
+          .filter(Boolean)
+          .join(' ・ ')}
+      >
+        <div className="two-col">
+          <Field label="フェードイン" hint="秒">
+            <Slider
+              value={clip.fadeIn}
+              min={0}
+              max={3}
+              step={0.05}
+              onChange={(fadeIn) => patch({ fadeIn }, 'fadeIn')}
+              format={(v) => `${v.toFixed(2)}s`}
+              onReset={() => patch({ fadeIn: 0 })}
+            />
+          </Field>
+          <Field label="フェードアウト" hint="秒">
+            <Slider
+              value={clip.fadeOut}
+              min={0}
+              max={3}
+              step={0.05}
+              onChange={(fadeOut) => patch({ fadeOut }, 'fadeOut')}
+              format={(v) => `${v.toFixed(2)}s`}
+              onReset={() => patch({ fadeOut: 0 })}
+            />
+          </Field>
+        </div>
+        {clip.kind !== 'audio' && (
+          <Field label="濃さ（下げると透ける）">
+            <Slider
+              value={clip.opacity}
+              min={0}
+              max={1}
+              onChange={(opacity) => patch({ opacity }, 'opacity')}
+              format={(v) => `${Math.round(v * 100)}%`}
+              onReset={() => patch({ opacity: 1 })}
+            />
+          </Field>
+        )}
+      </InspectorSection>
+
+      {visual && (
+        <InspectorSection
+          id="props.layout"
+          title="3 分割・切り抜き"
+          summary={clip.crop.enabled ? '切り抜きあり' : '切り抜きなし'}
+        >
           <ThreeBandSection clip={clip} />
-
           <hr />
           <CropSection clip={clip} />
-
-          <hr />
-          <TransitionControls clip={clip} />
-        </>
+        </InspectorSection>
       )}
-        </>
+
+      {visual && (
+        <InspectorSection
+          id="props.transition"
+          title="場面の切り替え"
+          defaultOpen={!easy}
+          summary={
+            clip.transitionIn.type === 'none'
+              ? 'なし'
+              : `${TRANSITION_META[clip.transitionIn.type].plain} ${clip.transitionIn.duration.toFixed(2)}s`
+          }
+        >
+          <TransitionControls clip={clip} />
+        </InspectorSection>
       )}
     </>
   );
@@ -1290,6 +1255,10 @@ function EffectsTab({ clip }: { clip: Clip }) {
 
   const filterOk = canvasFilterSupported();
   const missing = unsupportedEffectTypes(clip.effects);
+  const easy = useEasy();
+  const look = activeLook(clip.effects);
+  const motionCount = clip.effects.filter((e) => MOTION_EFFECTS.includes(e.type)).length;
+  const colorCount = clip.effects.length - motionCount;
   return (
     <>
       {!filterOk && (
@@ -1299,36 +1268,98 @@ function EffectsTab({ clip }: { clip: Clip }) {
           {missing.length > 0 && <> このクリップの「{missing.map((t) => EFFECT_META[t].label).join('・')}」は、書き出しにも入りません。</>}
         </p>
       )}
-      <Field label="色味のおまかせ（ルック）">
+
+      {/* いまかかっているものを先に見せる（足すボタンの下に埋もれていると、何がかかっているか分からない）。 */}
+      <InspectorSection
+        id="fx.applied"
+        title="かかっているエフェクト"
+        defaultOpen
+        summary={clip.effects.length === 0 ? 'なし' : `${clip.effects.length} 個`}
+      >
+        {clip.effects.length === 0 ? (
+          <EmptyHint>まだエフェクトはありません。下の「色味」「動き」から選びます。</EmptyHint>
+        ) : (
+          <>
+            <ul className="effect-list">
+              {clip.effects.map((effect) => (
+                <li key={effect.id}>
+                  <div className="effect-head">
+                    <strong>{EFFECT_META[effect.type].label}</strong>
+                    <button
+                      type="button"
+                      className="danger"
+                      aria-label={`${EFFECT_META[effect.type].label}を外す`}
+                      onClick={() => patch({ effects: clip.effects.filter((e) => e.id !== effect.id) })}
+                    >
+                      <Icon name="xmark" size={14} />
+                    </button>
+                  </div>
+                  <Slider
+                    value={effect.intensity}
+                    min={0}
+                    max={1}
+                    onChange={(intensity) =>
+                      patch(
+                        { effects: clip.effects.map((e) => (e.id === effect.id ? { ...e, intensity } : e)) },
+                        `fx:${effect.id}`,
+                      )
+                    }
+                    format={(v) => `${Math.round(v * 100)}%`}
+                  />
+                  <EffectTimingRow
+                    effect={effect}
+                    duration={clip.duration}
+                    onChange={(timing) =>
+                      patch(
+                        { effects: clip.effects.map((e) => (e.id === effect.id ? { ...e, timing } : e)) },
+                        `fxt:${effect.id}`,
+                      )
+                    }
+                  />
+                </li>
+              ))}
+            </ul>
+            <button type="button" className="wide ghost" onClick={() => patch({ effects: [] })}>
+              エフェクトをすべて外す
+            </button>
+          </>
+        )}
+      </InspectorSection>
+
+      <InspectorSection
+        id="fx.look"
+        title="色味（ルック）"
+        defaultOpen
+        summary={look ? LOOK_PRESETS.find((l) => l.key === look)?.label : colorCount > 0 ? 'カスタム' : 'オリジナル'}
+      >
+        <p className="muted small">選ぶと色のエフェクトだけを入れ替えます。寄る・揺らすなどの動きは残ります。</p>
         <div className="chip-row wrap">
-          {LOOK_PRESETS.map((look) => (
+          {LOOK_PRESETS.map((preset) => (
             <Hint
-              key={look.key}
-              title={look.label}
-              desc={
-                look.effects.length === 0
-                  ? 'エフェクトをすべて外して、元の絵に戻します。'
-                  : `${look.effects.map((e) => EFFECT_META[e.type as EffectType].label).join(' と ')}を、ちょうどよい強さでかけます。`
-              }
-              demo={() => <EffectDemo effects={look.effects as { type: EffectType; intensity: number }[]} thumbnail={thumbnail} />}
+              key={preset.key}
+              title={preset.label}
+              desc={preset.hint}
+              demo={() => <EffectDemo effects={preset.effects} thumbnail={thumbnail} />}
             >
               <button
                 type="button"
-                className="chip"
-                onClick={() =>
-                  patch({
-                    effects: look.effects.map((e) => ({ id: uid('fx'), type: e.type as EffectType, intensity: e.intensity })),
-                  })
-                }
+                className={look === preset.key ? 'chip active' : 'chip'}
+                aria-pressed={look === preset.key}
+                onClick={() => patch({ effects: applyLook(clip.effects, preset, () => uid('fx')) })}
               >
-                {look.label}
+                {preset.label}
               </button>
             </Hint>
           ))}
         </div>
-      </Field>
+      </InspectorSection>
 
-      <ButtonField label="動きを付ける" hint="寄る・揺らす・周りを暗く">
+      <InspectorSection
+        id="fx.motion"
+        title="動き"
+        defaultOpen
+        summary={motionCount > 0 ? `${motionCount} 個かかっています` : '寄る・揺らす・周りを暗く'}
+      >
         <div className="chip-row wrap">
           {MOTION_PRESETS.map((preset) => (
             <Hint
@@ -1360,9 +1391,9 @@ function EffectsTab({ clip }: { clip: Clip }) {
             </Hint>
           ))}
         </div>
-      </ButtonField>
+      </InspectorSection>
 
-      <ButtonField label="色を変える" hint="明るさ・色あい・ぼかし">
+      <InspectorSection id="fx.color" title="色・ぼかしを 1 つずつ足す" defaultOpen={!easy} summary="明るさ・色あい・ぼかし など">
         <div className="chip-row wrap">
           {(Object.keys(EFFECT_META) as EffectType[]).filter((type) => !MOTION_EFFECTS.includes(type)).map((type) => (
             <Hint
@@ -1377,50 +1408,7 @@ function EffectsTab({ clip }: { clip: Clip }) {
             </Hint>
           ))}
         </div>
-      </ButtonField>
-
-      {clip.effects.length === 0 ? (
-        <EmptyHint>まだエフェクトはありません。上のボタンから追加します。</EmptyHint>
-      ) : (
-        <ul className="effect-list">
-          {clip.effects.map((effect) => (
-            <li key={effect.id}>
-              <div className="effect-head">
-                <strong>{EFFECT_META[effect.type].label}</strong>
-                <button
-                  type="button"
-                  className="danger"
-                  onClick={() => patch({ effects: clip.effects.filter((e) => e.id !== effect.id) })}
-                >
-                  <Icon name="xmark" size={14} />
-                </button>
-              </div>
-              <Slider
-                value={effect.intensity}
-                min={0}
-                max={1}
-                onChange={(intensity) =>
-                  patch(
-                    { effects: clip.effects.map((e) => (e.id === effect.id ? { ...e, intensity } : e)) },
-                    `fx:${effect.id}`,
-                  )
-                }
-                format={(v) => `${Math.round(v * 100)}%`}
-              />
-              <EffectTimingRow
-                effect={effect}
-                duration={clip.duration}
-                onChange={(timing) =>
-                  patch(
-                    { effects: clip.effects.map((e) => (e.id === effect.id ? { ...e, timing } : e)) },
-                    `fxt:${effect.id}`,
-                  )
-                }
-              />
-            </li>
-          ))}
-        </ul>
-      )}
+      </InspectorSection>
     </>
   );
 }
@@ -1523,18 +1511,6 @@ function EffectTimingRow({
  */
 let entrancePause: ReturnType<typeof setTimeout> | undefined;
 /** カーソルを合わせると、いまの文字がその動きで出てくる様子を見せる。 */
-function AnimationHint({ animation, text, children }: { animation: TextAnimation; text: TextProps; children: React.ReactNode }) {
-  return (
-    <Hint
-      title={TEXT_ANIMATION_LABELS[animation]}
-      desc={animation === 'none' ? '動かさずに、そのまま出します。' : 'テロップが出てくるときの動きです。いまの文字で試しています。'}
-      demo={() => <TextDemo text={{ ...text, animation, animationDuration: Math.max(0.45, text.animationDuration) }} />}
-    >
-      {children}
-    </Hint>
-  );
-}
-
 function previewEntrance(clip: Clip, animationSeconds: number) {
   clearTimeout(entrancePause);
   player.seek(clip.start);
@@ -1546,6 +1522,83 @@ function previewEntrance(clip: Clip, animationSeconds: number) {
   }, (until - clip.start) * 1000);
 }
 
+/** 入場アニメーションを、使いどころで 3 つに分けて並べる（並びと説明）。 */
+const ANIMATION_GROUPS: { label: string; items: TextAnimation[] }[] = [
+  { label: '控えめ（字幕に）', items: ['none', 'fade', 'rise', 'wipe', 'typewriter'] },
+  { label: 'すべって出る', items: ['slideUp', 'slideDown', 'slideLeft', 'slideRight'] },
+  { label: '目立たせる', items: ['pop', 'stretch', 'zoom', 'bounce', 'shake'] },
+];
+
+const ANIMATION_DESC: Record<TextAnimation, string> = {
+  none: '動かさずに、そのまま出します。',
+  fade: 'すっと浮かび上がります。どんな字幕にも合う、いちばん無難な入り方です。',
+  rise: '少しだけ下から浮き上がりながら出ます。大きく動かないので、字幕でも読む邪魔をしません。',
+  wipe: '左から右へ、文字が現れていきます。文字そのものは動きません。',
+  typewriter: '1 文字ずつ打ち込まれるように出ます。長さは文字数で決まります。',
+  slideUp: '下からすべり込みます。',
+  slideDown: '上からすべり込みます。',
+  slideLeft: '右からすべり込みます。',
+  slideRight: '左からすべり込みます。',
+  pop: '小さい所から弾けるように出ます。決めの一言に。',
+  stretch: 'つぶれた形から、ぷるんと伸びて止まります。かわいい・ゆるい場面に。',
+  zoom: '大きい所から縮んで収まります。見出しや衝撃の一言に。',
+  bounce: '上から落ちて、弾んで止まります。',
+  shake: '出た瞬間に短く震えます。ツッコミ・驚きに。',
+};
+
+function AnimationHint({ animation, text, children }: { animation: TextAnimation; text: TextProps; children: React.ReactNode }) {
+  return (
+    <Hint
+      title={TEXT_ANIMATION_LABELS[animation]}
+      desc={ANIMATION_DESC[animation]}
+      demo={() => <TextDemo text={{ ...text, animation, animationDuration: Math.max(0.45, text.animationDuration) }} />}
+    >
+      {children}
+    </Hint>
+  );
+}
+
+/** スタイルの見本を、ボタンの中にその見た目で描く（名前だけでは選べないので）。 */
+function StyleSwatch({ text }: { text: TextProps }) {
+  const stroke = text.strokeWidth > 0 ? Math.min(3, Math.max(1, text.strokeWidth / 4)) : 0;
+  const outer = (text.strokeWidth2 ?? 0) > 0 ? text.strokeColor2 ?? '#000' : null;
+  return (
+    <span className="style-swatch" aria-hidden>
+      <span
+        style={{
+          fontFamily: text.fontFamily,
+          fontWeight: text.weight,
+          color: text.color,
+          WebkitTextStroke: stroke ? `${stroke}px ${text.strokeColor}` : undefined,
+          paintOrder: 'stroke fill',
+          textShadow: outer ? `0 0 2px ${outer}, 0 0 2px ${outer}` : text.shadow > 0 || (text.shadowY ?? 0) > 0 ? '0 1px 2px rgba(0,0,0,0.6)' : undefined,
+          background: text.bgOpacity > 0 ? hexWithAlpha(text.bgColor, text.bgOpacity) : undefined,
+          padding: text.bgOpacity > 0 ? '2px 3px' : undefined,
+          borderRadius: 3,
+        }}
+      >
+        あA
+      </span>
+    </span>
+  );
+}
+
+function hexWithAlpha(hex: string, alpha: number): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+/** いまの見た目が、どのプリセットそのままか（中身・位置は見ない）。 */
+function matchingPreset(text: TextProps): string | null {
+  const keys: (keyof TextProps)[] = ['fontFamily', 'fontSize', 'weight', 'color', 'strokeColor', 'strokeWidth', 'bgColor', 'bgOpacity'];
+  const hit = TEXT_PRESETS.find((p) => keys.every((k) => p.text[k] === text[k]));
+  return hit?.key ?? null;
+}
+
+const STYLE_GROUP_STORE = 'vivid.textStyleGroup';
+
 function TextTab({ clip, text, cursorRef }: { clip: Clip; text: TextProps; cursorRef: CursorRef }) {
   const patch = useClipPatch(clip);
   const learning = useCaptionLearning();
@@ -1555,10 +1608,32 @@ function TextTab({ clip, text, cursorRef }: { clip: Clip; text: TextProps; curso
   const myStyles = templates.filter((t) => t.kind === 'text');
   const easy = useEasy();
   const set = (changes: Partial<TextProps>, key?: string) => patch({ text: { ...text, ...changes } }, key);
+  const current = matchingPreset(text);
+  const currentGroup = TEXT_PRESETS.find((p) => p.key === current)?.group;
+  const [group, setGroupState] = useState<string>(() => {
+    try {
+      return currentGroup ?? localStorage.getItem(STYLE_GROUP_STORE) ?? 'caption';
+    } catch {
+      return currentGroup ?? 'caption';
+    }
+  });
+  const setGroup = (g: string) => {
+    setGroupState(g);
+    try {
+      localStorage.setItem(STYLE_GROUP_STORE, g);
+    } catch {
+      /* 覚えられなくてもよい */
+    }
+  };
+  const shownGroup = group === 'mine' && myStyles.length === 0 ? 'caption' : group;
+  const groupInfo = TEXT_PRESET_GROUPS.find((g) => g.key === shownGroup);
   // 絵文字タブから挿入するとき、テキストエリアで最後に触れていた位置に入れられるよう覚えておく。
   const trackCursor = (e: SyntheticEvent<HTMLTextAreaElement>) => {
     cursorRef.current = { clipId: clip.id, pos: e.currentTarget.selectionStart };
   };
+  const fontLabel = fontOptions.find((f) => f.value === text.fontFamily)?.label.replace(/（.*）/, '') ?? 'フォント';
+  const role = text.role ?? 'caption';
+  const frame = text.frame ?? null;
 
   return (
     <>
@@ -1579,333 +1654,261 @@ function TextTab({ clip, text, cursorRef }: { clip: Clip; text: TextProps; curso
       />
       <LearnedNote learned={learning.learned} forget={learning.forget} />
 
-      <ButtonField label="スタイル" hint="使いどころで分けてあります">
-        <div className="style-groups">
+      <InspectorSection
+        id="text.style"
+        title="スタイル"
+        defaultOpen
+        summary={TEXT_PRESETS.find((p) => p.key === current)?.label ?? 'カスタム'}
+      >
+        <div className="segmented style-group-tabs" role="tablist" aria-label="スタイルの種類">
           {myStyles.length > 0 && (
-            <div className="style-group">
-              <span className="style-group-label" title="テキストスタイルの画面で作ったもの">
-                自分のスタイル
-              </span>
-              <div className="chip-row wrap">
-                {myStyles.map((t) =>
-                  t.kind === 'text' ? (
-                    <button key={t.id} type="button" className="chip" onClick={() => set({ ...t.text, content: text.content })}>
-                      {t.name}
-                    </button>
-                  ) : null,
-                )}
-              </div>
-            </div>
+            <button type="button" role="tab" aria-selected={shownGroup === 'mine'} className={shownGroup === 'mine' ? 'active' : ''} onClick={() => setGroup('mine')}>
+              自分の
+            </button>
           )}
-          {TEXT_PRESET_GROUPS.map((group) => (
-            <div key={group.key} className="style-group">
-              <span className="style-group-label" title={group.hint}>
-                {group.label}
-              </span>
-              <div className="chip-row wrap">
-                {TEXT_PRESETS.filter((preset) => preset.group === group.key).map((preset) => (
-                  <Hint
-                    key={preset.key}
-                    title={preset.label}
-                    desc={`${group.label}。${group.hint}。いまの文字に当てた見た目です。`}
-                    demo={() => <TextDemo still text={{ ...preset.text, content: text.content }} />}
+          {TEXT_PRESET_GROUPS.map((g) => (
+            <button
+              key={g.key}
+              type="button"
+              role="tab"
+              aria-selected={shownGroup === g.key}
+              className={shownGroup === g.key ? 'active' : ''}
+              title={g.hint}
+              onClick={() => setGroup(g.key)}
+            >
+              {g.label}
+            </button>
+          ))}
+        </div>
+        {groupInfo && <p className="muted small">{groupInfo.hint}</p>}
+        <div className="style-grid">
+          {shownGroup === 'mine'
+            ? myStyles.map((t) =>
+                t.kind === 'text' ? (
+                  <button key={t.id} type="button" className="style-chip" onClick={() => set({ ...t.text, content: text.content })}>
+                    <StyleSwatch text={t.text} />
+                    <span className="style-chip-label">{t.name}</span>
+                  </button>
+                ) : null,
+              )
+            : TEXT_PRESETS.filter((preset) => preset.group === shownGroup).map((preset) => (
+                <Hint
+                  key={preset.key}
+                  title={preset.label}
+                  desc={`${groupInfo?.label ?? ''}。${groupInfo?.hint ?? ''}。いまの文字に当てた見た目です（動き：${TEXT_ANIMATION_LABELS[preset.text.animation]}）。`}
+                  demo={() => <TextDemo still text={{ ...preset.text, content: text.content }} />}
+                >
+                  <button
+                    type="button"
+                    className={current === preset.key ? 'style-chip active' : 'style-chip'}
+                    aria-pressed={current === preset.key}
+                    onClick={() => set({ ...preset.text, content: text.content })}
                   >
-                    <button type="button" className="chip" onClick={() => set({ ...preset.text, content: text.content })}>
-                      {preset.label}
-                    </button>
-                  </Hint>
-                ))}
-              </div>
+                    <StyleSwatch text={preset.text} />
+                    <span className="style-chip-label">{preset.label}</span>
+                  </button>
+                </Hint>
+              ))}
+        </div>
+      </InspectorSection>
+
+      <InspectorSection
+        id="text.look"
+        title="文字"
+        defaultOpen
+        summary={`${fontLabel} ・ ${text.fontSize.toFixed(0)}`}
+      >
+        <div className="two-col">
+          <Field label="サイズ">
+            <Slider value={text.fontSize} min={20} max={220} step={1} onChange={(fontSize) => set({ fontSize }, 'size')} format={(v) => `${v.toFixed(0)}`} />
+          </Field>
+          <Field label="文字色">
+            <ColorInput value={text.color} onChange={(color) => set({ color }, 'color')} />
+          </Field>
+        </div>
+        <Field label="フォント">
+          <select value={text.fontFamily} onChange={(e) => set({ fontFamily: e.target.value })}>
+            {fontOptions.map((font) => (
+              <option key={font.value} value={font.value}>
+                {font.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <div className="two-col">
+          <Field label="太さ">
+            <Slider value={text.weight} min={100} max={900} step={100} onChange={(weight) => set({ weight }, 'weight')} format={(v) => `${v}`} />
+          </Field>
+          <Field label="揃え">
+            <Segmented<TextAlign>
+              value={text.align}
+              options={[
+                { value: 'left', label: '左' },
+                { value: 'center', label: '中央' },
+                { value: 'right', label: '右' },
+              ]}
+              onChange={(align) => set({ align })}
+            />
+          </Field>
+        </div>
+      </InspectorSection>
+
+      <InspectorSection
+        id="text.outline"
+        title="フチ・影・背景"
+        defaultOpen={!easy}
+        summary={[
+          text.strokeWidth > 0 ? `フチ ${text.strokeWidth.toFixed(1)}` : 'フチなし',
+          (text.strokeWidth2 ?? 0) > 0 ? '外フチ' : '',
+          text.shadow > 0 || (text.shadowY ?? 0) > 0 ? '影' : '',
+          text.bgOpacity > 0 ? '背景' : '',
+        ]
+          .filter(Boolean)
+          .join(' ・ ')}
+      >
+        <div className="two-col">
+          <Field label="フチ色">
+            <ColorInput value={text.strokeColor} onChange={(strokeColor) => set({ strokeColor }, 'strokeColor')} />
+          </Field>
+          <Field label="フチの太さ">
+            <Slider value={text.strokeWidth} min={0} max={20} step={0.5} onChange={(strokeWidth) => set({ strokeWidth }, 'sw')} format={(v) => v.toFixed(1)} />
+          </Field>
+          <Field label="外フチ色">
+            <ColorInput value={text.strokeColor2 ?? '#000000'} onChange={(strokeColor2) => set({ strokeColor2 }, 'strokeColor2')} />
+          </Field>
+          <Field label="外フチの太さ">
+            <Slider
+              value={text.strokeWidth2 ?? 0}
+              min={0}
+              max={20}
+              step={0.5}
+              onChange={(strokeWidth2) => set({ strokeWidth2 }, 'sw2')}
+              format={(v) => v.toFixed(1)}
+            />
+          </Field>
+          <Field label="影のぼかし">
+            <Slider value={text.shadow} min={0} max={40} step={1} onChange={(shadow) => set({ shadow }, 'shadow')} format={(v) => v.toFixed(0)} />
+          </Field>
+          <Field label="影を下へずらす">
+            <Slider
+              value={text.shadowY ?? text.shadow * 0.25}
+              min={0}
+              max={24}
+              step={1}
+              onChange={(shadowY) => set({ shadowY }, 'shadowY')}
+              format={(v) => v.toFixed(0)}
+            />
+          </Field>
+          <Field label="背景色">
+            <ColorInput value={text.bgColor} onChange={(bgColor) => set({ bgColor }, 'bgColor')} />
+          </Field>
+          <Field label="背景の濃さ">
+            <Slider value={text.bgOpacity} min={0} max={1} onChange={(bgOpacity) => set({ bgOpacity }, 'bgo')} format={(v) => `${Math.round(v * 100)}%`} />
+          </Field>
+        </div>
+      </InspectorSection>
+
+      <InspectorSection
+        id="text.motion"
+        title="出てくるときの動き"
+        defaultOpen
+        summary={text.animation === 'none' ? 'なし' : `${TEXT_ANIMATION_LABELS[text.animation]} ${text.animationDuration.toFixed(2)}s`}
+      >
+        {ANIMATION_GROUPS.map((g) => (
+          <div key={g.label} className="style-group">
+            <span className="style-group-label">{g.label}</span>
+            <div className="chip-row wrap">
+              {g.items.map((animation) => (
+                <AnimationHint key={animation} animation={animation} text={text}>
+                  <button
+                    type="button"
+                    className={text.animation === animation ? 'chip active' : 'chip'}
+                    onClick={() => {
+                      set({ animation });
+                      if (animation !== 'none') previewEntrance(clip, text.animationDuration);
+                    }}
+                  >
+                    {TEXT_ANIMATION_LABELS[animation]}
+                  </button>
+                </AnimationHint>
+              ))}
             </div>
-          ))}
-        </div>
-      </ButtonField>
-
-      <div className="two-col">
-        <Field label="サイズ">
-          <Slider value={text.fontSize} min={20} max={220} step={1} onChange={(fontSize) => set({ fontSize }, 'size')} format={(v) => `${v.toFixed(0)}`} />
-        </Field>
-        <Field label="文字色">
-          <ColorInput value={text.color} onChange={(color) => set({ color }, 'color')} />
-        </Field>
-      </div>
-      <Field label="揃え">
-        <Segmented<TextAlign>
-          value={text.align}
-          options={[
-            { value: 'left', label: '左' },
-            { value: 'center', label: '中央' },
-            { value: 'right', label: '右' },
-          ]}
-          onChange={(align) => set({ align })}
-        />
-      </Field>
-
-      <Field label="位置">
-      <div className="chip-row">
-        <button type="button" className="chip" onClick={() => patch({ x: 0, y: -0.32 })}>
-          上
-        </button>
-        <button type="button" className="chip" onClick={() => patch({ x: 0, y: 0 })}>
-          中央
-        </button>
-        <button type="button" className="chip" onClick={() => patch({ x: 0, y: 0.28 })}>
-          下（字幕位置）
-        </button>
-      </div>
-
-      </Field>
-      {easy ? (
-        <details className="more-settings">
-          <summary>くわしい設定（フォント・フチ・影・動きなど）</summary>
-      <Field label="フォント">
-        <select value={text.fontFamily} onChange={(e) => set({ fontFamily: e.target.value })}>
-          {fontOptions.map((font) => (
-            <option key={font.value} value={font.value}>
-              {font.label}
-            </option>
-          ))}
-        </select>
-      </Field>
-
-      <div className="two-col">
-        <Field label="太さ">
-          <Slider value={text.weight} min={100} max={900} step={100} onChange={(weight) => set({ weight }, 'weight')} format={(v) => `${v}`} />
-        </Field>
-        <Field label="フチ色">
-          <ColorInput value={text.strokeColor} onChange={(strokeColor) => set({ strokeColor }, 'strokeColor')} />
-        </Field>
-        <Field label="フチの太さ">
-          <Slider value={text.strokeWidth} min={0} max={20} step={0.5} onChange={(strokeWidth) => set({ strokeWidth }, 'sw')} format={(v) => v.toFixed(1)} />
-        </Field>
-        <Field label="外フチ色">
-          <ColorInput value={text.strokeColor2 ?? '#000000'} onChange={(strokeColor2) => set({ strokeColor2 }, 'strokeColor2')} />
-        </Field>
-        <Field label="外フチの太さ" hint="フチのさらに外側">
-          <Slider
-            value={text.strokeWidth2 ?? 0}
-            min={0}
-            max={20}
-            step={0.5}
-            onChange={(strokeWidth2) => set({ strokeWidth2 }, 'sw2')}
-            format={(v) => v.toFixed(1)}
-          />
-        </Field>
-        <Field label="影">
-          <Slider value={text.shadow} min={0} max={40} step={1} onChange={(shadow) => set({ shadow }, 'shadow')} format={(v) => v.toFixed(0)} />
-        </Field>
-        <Field label="影を下へ" hint="縁と影の中心をずらす">
-          <Slider
-            value={text.shadowY ?? text.shadow * 0.25}
-            min={0}
-            max={24}
-            step={1}
-            onChange={(shadowY) => set({ shadowY }, 'shadowY')}
-            format={(v) => v.toFixed(0)}
-          />
-        </Field>
-        <Field label="背景色">
-          <ColorInput value={text.bgColor} onChange={(bgColor) => set({ bgColor }, 'bgColor')} />
-        </Field>
-        <Field label="背景の濃さ">
-          <Slider value={text.bgOpacity} min={0} max={1} onChange={(bgOpacity) => set({ bgOpacity }, 'bgo')} format={(v) => `${Math.round(v * 100)}%`} />
-        </Field>
-      </div>
-
-      <Field label="出てくるときの動き（入場アニメーション）">
-        <div className="chip-row wrap">
-          {(Object.keys(TEXT_ANIMATION_LABELS) as TextAnimation[]).map((animation) => (
-            <AnimationHint key={animation} animation={animation} text={text}>
-              <button
-                type="button"
-                className={text.animation === animation ? 'chip active' : 'chip'}
-                onClick={() => {
-                  set({ animation });
-                  previewEntrance(clip, text.animationDuration);
-                }}
-              >
-                {TEXT_ANIMATION_LABELS[animation]}
-              </button>
-            </AnimationHint>
-          ))}
-          <button
-            type="button"
-            className="chip ghost"
-            title="このテロップの頭から、入ってくる動きを再生します"
-            onClick={() => previewEntrance(clip, text.animationDuration)}
-          >
-            <Icon name="play" />動きを確認
-          </button>
-        </div>
-      </Field>
-      <Field label="アニメーションの長さ" hint="秒">
-        <Slider
-          value={text.animationDuration}
-          min={0.1}
-          max={1.5}
-          step={0.05}
-          onChange={(animationDuration) => set({ animationDuration }, 'animDur')}
-          format={(v) => `${v.toFixed(2)}s`}
-        />
-      </Field>
-      <Field label="折り返し幅">
-        <Slider value={text.maxWidth} min={0.2} max={1} onChange={(maxWidth) => set({ maxWidth }, 'mw')} format={(v) => `${Math.round(v * 100)}%`} />
-      </Field>
-      <Field label="幅の合わせ方" hint="縮める側は、改行した所でだけ行が変わる">
-        <Segmented<TextFit>
-          value={text.fit ?? 'wrap'}
-          options={(Object.keys(TEXT_FIT_LABELS) as TextFit[]).map((fit) => ({ value: fit, label: TEXT_FIT_LABELS[fit] }))}
-          onChange={(fit) => set({ fit })}
-        />
-      </Field>
-      <Field label="種類" hint="字幕なしで書き出すと「字幕」だけが消える">
-        <Segmented<TextRole>
-          value={text.role ?? 'caption'}
-          options={(Object.keys(TEXT_ROLE_LABELS) as TextRole[]).map((role) => ({ value: role, label: TEXT_ROLE_LABELS[role] }))}
-          onChange={(role) => set({ role })}
-        />
-      </Field>
-
-      <hr />
-      <SpeakerSection text={text} set={set} />
-
-      <hr />
-      <CardFrameSection text={text} set={set} />
-
-
-          <hr />
-          <SpeakerSection text={text} set={set} />
-
-          <hr />
-          <CardFrameSection text={text} set={set} />
-      <button
-        type="button"
-        className="wide ghost"
-        onClick={() => {
-          // window.prompt は iPad のアプリで出ないことがあるので、名前は決め打ちで付ける（テキストスタイルの画面で直せる）。
-          const { content: _content, ...style } = text;
-          const name = `スタイル ${templates.filter((t) => t.kind === 'text').length + 1}`;
-          addTemplate({ kind: 'text', name, text: { ...style, content: 'テキストを入力' } });
-          setSavedStyle(name);
-        }}
-      >
-        このスタイルをテンプレートに保存
-      </button>
-      {savedStyle && <p className="muted small">「{savedStyle}」として保存しました。名前や細かい所は「テキストスタイル」の画面で直せます。</p>}
-        </details>
-      ) : (
-        <>
-      <Field label="フォント">
-        <select value={text.fontFamily} onChange={(e) => set({ fontFamily: e.target.value })}>
-          {fontOptions.map((font) => (
-            <option key={font.value} value={font.value}>
-              {font.label}
-            </option>
-          ))}
-        </select>
-      </Field>
-
-          <div className="two-col">
-        <Field label="太さ">
-          <Slider value={text.weight} min={100} max={900} step={100} onChange={(weight) => set({ weight }, 'weight')} format={(v) => `${v}`} />
-        </Field>
-        <Field label="フチ色">
-          <ColorInput value={text.strokeColor} onChange={(strokeColor) => set({ strokeColor }, 'strokeColor')} />
-        </Field>
-        <Field label="フチの太さ">
-          <Slider value={text.strokeWidth} min={0} max={20} step={0.5} onChange={(strokeWidth) => set({ strokeWidth }, 'sw')} format={(v) => v.toFixed(1)} />
-        </Field>
-        <Field label="外フチ色">
-          <ColorInput value={text.strokeColor2 ?? '#000000'} onChange={(strokeColor2) => set({ strokeColor2 }, 'strokeColor2')} />
-        </Field>
-        <Field label="外フチの太さ" hint="フチのさらに外側">
-          <Slider
-            value={text.strokeWidth2 ?? 0}
-            min={0}
-            max={20}
-            step={0.5}
-            onChange={(strokeWidth2) => set({ strokeWidth2 }, 'sw2')}
-            format={(v) => v.toFixed(1)}
-          />
-        </Field>
-        <Field label="影">
-          <Slider value={text.shadow} min={0} max={40} step={1} onChange={(shadow) => set({ shadow }, 'shadow')} format={(v) => v.toFixed(0)} />
-        </Field>
-        <Field label="影を下へ" hint="縁と影の中心をずらす">
-          <Slider
-            value={text.shadowY ?? text.shadow * 0.25}
-            min={0}
-            max={24}
-            step={1}
-            onChange={(shadowY) => set({ shadowY }, 'shadowY')}
-            format={(v) => v.toFixed(0)}
-          />
-        </Field>
-        <Field label="背景色">
-          <ColorInput value={text.bgColor} onChange={(bgColor) => set({ bgColor }, 'bgColor')} />
-        </Field>
-        <Field label="背景の濃さ">
-          <Slider value={text.bgOpacity} min={0} max={1} onChange={(bgOpacity) => set({ bgOpacity }, 'bgo')} format={(v) => `${Math.round(v * 100)}%`} />
-        </Field>
           </div>
-      <Field label="出てくるときの動き（入場アニメーション）">
-        <div className="chip-row wrap">
-          {(Object.keys(TEXT_ANIMATION_LABELS) as TextAnimation[]).map((animation) => (
-            <AnimationHint key={animation} animation={animation} text={text}>
-              <button
-                type="button"
-                className={text.animation === animation ? 'chip active' : 'chip'}
-                onClick={() => set({ animation })}
-              >
-                {TEXT_ANIMATION_LABELS[animation]}
-              </button>
-            </AnimationHint>
-          ))}
-        </div>
-      </Field>
-      <Field label="アニメーションの長さ" hint="秒">
-        <Slider
-          value={text.animationDuration}
-          min={0.1}
-          max={1.5}
-          step={0.05}
-          onChange={(animationDuration) => set({ animationDuration }, 'animDur')}
-          format={(v) => `${v.toFixed(2)}s`}
-        />
-      </Field>
-      <Field label="折り返し幅">
-        <Slider value={text.maxWidth} min={0.2} max={1} onChange={(maxWidth) => set({ maxWidth }, 'mw')} format={(v) => `${Math.round(v * 100)}%`} />
-      </Field>
-      <Field label="幅の合わせ方" hint="縮める側は、改行した所でだけ行が変わる">
-        <Segmented<TextFit>
-          value={text.fit ?? 'wrap'}
-          options={(Object.keys(TEXT_FIT_LABELS) as TextFit[]).map((fit) => ({ value: fit, label: TEXT_FIT_LABELS[fit] }))}
-          onChange={(fit) => set({ fit })}
-        />
-      </Field>
-      <Field label="種類" hint="字幕なしで書き出すと「字幕」だけが消える">
-        <Segmented<TextRole>
-          value={text.role ?? 'caption'}
-          options={(Object.keys(TEXT_ROLE_LABELS) as TextRole[]).map((role) => ({ value: role, label: TEXT_ROLE_LABELS[role] }))}
-          onChange={(role) => set({ role })}
-        />
-      </Field>
+        ))}
+        <Field label="長さ" hint="秒">
+          <Slider
+            value={text.animationDuration}
+            min={0.1}
+            max={1.5}
+            step={0.05}
+            onChange={(animationDuration) => set({ animationDuration }, 'animDur')}
+            format={(v) => `${v.toFixed(2)}s`}
+          />
+        </Field>
+        <button
+          type="button"
+          className="wide ghost"
+          title="このテロップの頭から、入ってくる動きを再生します"
+          onClick={() => previewEntrance(clip, text.animationDuration)}
+        >
+          <Icon name="play" />動きを確認
+        </button>
+      </InspectorSection>
 
-      <hr />
-      <SpeakerSection text={text} set={set} />
+      <InspectorSection
+        id="text.place"
+        title="位置と折り返し"
+        defaultOpen={!easy}
+        summary={`${Math.round(text.maxWidth * 100)}% ・ ${TEXT_FIT_LABELS[text.fit ?? 'wrap']}`}
+      >
+        <Field label="位置">
+          <div className="chip-row">
+            <button type="button" className="chip" onClick={() => patch({ x: 0, y: -0.32 })}>
+              上
+            </button>
+            <button type="button" className="chip" onClick={() => patch({ x: 0, y: 0 })}>
+              中央
+            </button>
+            <button type="button" className="chip" onClick={() => patch({ x: 0, y: 0.28 })}>
+              下（字幕位置）
+            </button>
+          </div>
+        </Field>
+        <Field label="折り返し幅">
+          <Slider value={text.maxWidth} min={0.2} max={1} onChange={(maxWidth) => set({ maxWidth }, 'mw')} format={(v) => `${Math.round(v * 100)}%`} />
+        </Field>
+        <Field label="幅の合わせ方" hint="縮める側は、改行した所でだけ行が変わる">
+          <Segmented<TextFit>
+            value={text.fit ?? 'wrap'}
+            options={(Object.keys(TEXT_FIT_LABELS) as TextFit[]).map((fit) => ({ value: fit, label: TEXT_FIT_LABELS[fit] }))}
+            onChange={(fit) => set({ fit })}
+          />
+        </Field>
+      </InspectorSection>
 
-      <hr />
-      <CardFrameSection text={text} set={set} />
+      <InspectorSection
+        id="text.role"
+        title="字幕か飾りか・話す人"
+        summary={[role === 'caption' ? '字幕' : 'タイトル・飾り', text.speaker ? `話す人 ${text.speaker}` : ''].filter(Boolean).join(' ・ ')}
+      >
+        <Field label="種類" hint="字幕なしで書き出すと「字幕」だけが消える">
+          <Segmented<TextRole>
+            value={role}
+            options={(Object.keys(TEXT_ROLE_LABELS) as TextRole[]).map((r) => ({ value: r, label: TEXT_ROLE_LABELS[r] }))}
+            onChange={(r) => set({ role: r })}
+          />
+        </Field>
+        <hr />
+        <SpeakerSection text={text} set={set} />
+      </InspectorSection>
 
+      <InspectorSection id="text.frame" title="台紙（コメントカード）" summary={frame ? 'あり' : 'なし'}>
+        <CardFrameSection text={text} set={set} />
+      </InspectorSection>
 
-          <hr />
-          <SpeakerSection text={text} set={set} />
-
-          <hr />
-          <CardFrameSection text={text} set={set} />
       <button
         type="button"
-        className="wide ghost"
+        className="wide ghost save-style"
         onClick={() => {
           // window.prompt は iPad のアプリで出ないことがあるので、名前は決め打ちで付ける（テキストスタイルの画面で直せる）。
           const { content: _content, ...style } = text;
@@ -1914,11 +1917,9 @@ function TextTab({ clip, text, cursorRef }: { clip: Clip; text: TextProps; curso
           setSavedStyle(name);
         }}
       >
-        このスタイルをテンプレートに保存
+        このスタイルを「自分の」に保存
       </button>
       {savedStyle && <p className="muted small">「{savedStyle}」として保存しました。名前や細かい所は「テキストスタイル」の画面で直せます。</p>}
-        </>
-      )}
     </>
   );
 }

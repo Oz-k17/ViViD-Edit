@@ -5375,3 +5375,114 @@ input[type='radio'] {
   flex-wrap: wrap;
   gap: 6px 10px;
 }
+
+/* インスペクタのまとまり（InspectorSection）。閉じると見出しと要約の 1 行だけ。 */
+.insp-section {
+  border-top: 1px solid var(--line-soft);
+  padding: 2px 0;
+}
+
+.insp-section > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 2px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.insp-section > summary::-webkit-details-marker {
+  display: none;
+}
+
+.insp-section > summary::before {
+  content: '';
+  flex: none;
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--text-dim);
+  border-bottom: 2px solid var(--text-dim);
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease;
+  margin-right: 2px;
+}
+
+.insp-section[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.insp-section-title {
+  font-weight: 600;
+  font-size: var(--ios-subhead);
+  flex: none;
+}
+
+.insp-section-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-size: var(--ios-caption);
+  color: var(--text-dim);
+}
+
+.insp-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 2px 0 12px;
+}
+
+/* テロップのスタイル: 種類を切り替えて、その種類の見本だけを並べる。 */
+.style-group-tabs button {
+  padding: 6px 4px;
+  font-size: var(--ios-caption);
+}
+
+.style-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 6px;
+}
+
+.style-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 8px;
+  text-align: left;
+  border-radius: var(--radius-sm);
+  width: 100%;
+}
+
+.style-chip.active {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.style-chip-label {
+  font-size: var(--ios-caption);
+  line-height: 1.25;
+  min-width: 0;
+}
+
+/* 見本は、動画と同じく暗い地に載せる（白文字が見えなくならないように）。 */
+.style-swatch {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 30px;
+  border-radius: 6px;
+  font-size: 15px;
+  line-height: 1;
+  background-color: #3a3f4a;
+  background-image: linear-gradient(135deg, #4b5263, #2a2e37);
+  overflow: hidden;
+}
