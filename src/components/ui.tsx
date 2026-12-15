@@ -24,7 +24,7 @@ function keepLabelClickToSelf(e: MouseEvent<HTMLLabelElement>) {
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <label className="field" onClick={keepLabelClickToSelf}>
-      <span className="field-label">
+      <span className="field-label" title={hint}>
         {label}
         {hint && <span className="field-hint">{hint}</span>}
       </span>
@@ -40,7 +40,7 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 export function ButtonField({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <div className="field">
-      <span className="field-label">
+      <span className="field-label" title={hint}>
         {label}
         {hint && <span className="field-hint">{hint}</span>}
       </span>

@@ -91,10 +91,11 @@ type CursorRef = MutableRefObject<{ clipId: string; pos: number } | null>;
  */
 export function Inspector() {
   return (
-    <>
+    // 説明の文は欄ごとに出さず、見出しにカーソル（指なら長押し）で出す（.inspector-scope .field-hint は隠す）。
+    <div className="inspector-scope">
       <InspectorBody />
       <CaptionPanel />
-    </>
+    </div>
   );
 }
 
@@ -727,8 +728,8 @@ function PropsTab({ clip }: { clip: Clip }) {
           )}
           {clip.linkId && partner ? (
             <div className="link-row">
-              <span className="muted small">
-                <Icon name="link" size={14} /> {clip.kind === 'video' ? '音（音声レーン）' : '映像（映像レーン）'}とつないであります。移動・長さ・分割・削除が一緒に動きます。
+              <span className="muted small" title="移動・長さ・分割・削除が一緒に動きます">
+                <Icon name="link" size={14} /> {clip.kind === 'video' ? '音' : '映像'}とつないであります
               </span>
               <button type="button" className="ghost" onClick={() => apply((seq) => unlinkClips(seq, [clip.id]))}>
                 つなぎを外す
@@ -906,6 +907,7 @@ function PropsTab({ clip }: { clip: Clip }) {
         <InspectorSection
           id="props.layout"
           title="3 分割・切り抜き"
+          help="縦 3 段（上＝ぼかした背景と見出し、中＝本編、下＝顔のアップ）に組み直します。顔の位置は「顔の位置（レイアウト）」で選び、細かい所はクロップで合わせます。クロップは、プレビューをなぞった範囲だけを残します。"
           summary={clip.crop.enabled ? '切り抜きあり' : '切り抜きなし'}
         >
           <ThreeBandSection clip={clip} />
@@ -1024,12 +1026,6 @@ function ThreeBandSection({ clip }: { clip: Clip }) {
             </select>
           </Field>
           <Toggle label="組んだあと 1 つにまとめる（ダブルクリックで中を編集）" checked={nest} onChange={setNest} />
-          <p className="muted small">
-            上＝ぼかした背景と見出し、中＝本編、下＝顔のアップ。
-            {layoutValue === 'center'
-              ? '切り出す場所は中心から取るので、置いたあと各クリップのクロップで合わせてください。合わせ終えたら「自分の型にする」で、次からはそのまま組めます。'
-              : `「${layout.label}」の位置で切り抜きます。組んだあとでも、まとめたクリップの「レイアウトを変える」で変えられます。`}
-          </p>
         </>
       )}
       {capturable && <SaveKitButton kit={capturable} />}
@@ -1117,19 +1113,12 @@ function CropSection({ clip }: { clip: Clip }) {
           >
             {selecting ? '範囲を指定中（押して終了）' : 'プレビューで範囲を選ぶ'}
           </button>
-          <p className="muted small">
-            {selecting
-              ? 'プレビューをなぞると、その範囲だけが残ります。大きさが決まったら、プレビュー下で「場所だけ」に切り替えると、大きさを変えずに切り抜く場所だけずらせます（矢印キーでも動きます）。'
-              : '切り抜いた絵は、プレビュー上でドラッグして動かせます。四隅のつまみで大きさも変えられます（比率は保たれます）。'}
-          </p>
+          {selecting && <p className="muted small">プレビューをなぞって範囲を選びます</p>}
           <Toggle
             label="置き場所を固定して、切り抜く範囲だけ選ぶ"
             checked={!!clip.crop.keepDest}
             onChange={(keepDest) => patch({ crop: { ...clip.crop, keepDest } })}
           />
-          <p className="muted small">
-            3 分割の帯のように、置き場所が決まっているときに使います。範囲を選ぶとき、元の絵の全体が画面に収まって見えます。
-          </p>
           <button type="button" className="wide ghost" onClick={() => setShowNumbers((v) => !v)}>
             {showNumbers ? '数値で調整を閉じる' : '数値で微調整'}
           </button>
@@ -1145,7 +1134,7 @@ function CropControls({ clip }: { clip: Clip }) {
   const set = (changes: Partial<Clip['crop']>, key: string) => patch({ crop: { ...clip.crop, ...changes } }, key);
   return (
     <>
-      <p className="muted small">元映像から切り抜く範囲</p>
+      <p className="field-label">切り抜く範囲</p>
       <div className="two-col">
         <Field label="X">
           <Slider value={clip.crop.sx} min={0} max={0.95} onChange={(sx) => set({ sx }, 'sx')} format={(v) => v.toFixed(2)} />
@@ -1160,7 +1149,7 @@ function CropControls({ clip }: { clip: Clip }) {
           <Slider value={clip.crop.sh} min={0.05} max={1} onChange={(sh) => set({ sh }, 'sh')} format={(v) => v.toFixed(2)} />
         </Field>
       </div>
-      <p className="muted small">出力画面での配置（枠はプレビュー上でドラッグできます）</p>
+      <p className="field-label">置く場所</p>
       <div className="two-col">
         <Field label="X">
           <Slider value={clip.crop.dx} min={-0.5} max={1} onChange={(dx) => set({ dx }, 'dx')} format={(v) => v.toFixed(2)} />
@@ -1329,10 +1318,10 @@ function EffectsTab({ clip }: { clip: Clip }) {
       <InspectorSection
         id="fx.look"
         title="色味（ルック）"
+        help="選ぶと色のエフェクトだけを入れ替えます。寄る・揺らすなどの動きは残ります。"
         defaultOpen
         summary={look ? LOOK_PRESETS.find((l) => l.key === look)?.label : colorCount > 0 ? 'カスタム' : 'オリジナル'}
       >
-        <p className="muted small">選ぶと色のエフェクトだけを入れ替えます。寄る・揺らすなどの動きは残ります。</p>
         <div className="chip-row wrap">
           {LOOK_PRESETS.map((preset) => (
             <Hint
@@ -1680,7 +1669,6 @@ function TextTab({ clip, text, cursorRef }: { clip: Clip; text: TextProps; curso
             </button>
           ))}
         </div>
-        {groupInfo && <p className="muted small">{groupInfo.hint}</p>}
         <div className="style-grid">
           {shownGroup === 'mine'
             ? myStyles.map((t) =>
@@ -1889,6 +1877,7 @@ function TextTab({ clip, text, cursorRef }: { clip: Clip; text: TextProps; curso
       <InspectorSection
         id="text.role"
         title="字幕か飾りか・話す人"
+        help="字幕なしで書き出すと「字幕」だけが消えます。話す人は、2 人ぶん印を付けると、残りの字幕を声の高さと音色で振り分けて色を付けます（決めきれない行は「要確認」に並べます）。"
         summary={[role === 'caption' ? '字幕' : 'タイトル・飾り', text.speaker ? `話す人 ${text.speaker}` : ''].filter(Boolean).join(' ・ ')}
       >
         <Field label="種類" hint="字幕なしで書き出すと「字幕」だけが消える">
@@ -1902,7 +1891,7 @@ function TextTab({ clip, text, cursorRef }: { clip: Clip; text: TextProps; curso
         <SpeakerSection text={text} set={set} />
       </InspectorSection>
 
-      <InspectorSection id="text.frame" title="台紙（コメントカード）" summary={frame ? 'あり' : 'なし'}>
+      <InspectorSection id="text.frame" title="台紙（コメントカード）" help="台紙の大きさは本文に合わせて決まります。幅は「折り返し幅」で変えます。" summary={frame ? 'あり' : 'なし'}>
         <CardFrameSection text={text} set={set} />
       </InspectorSection>
 
@@ -1919,7 +1908,7 @@ function TextTab({ clip, text, cursorRef }: { clip: Clip; text: TextProps; curso
       >
         このスタイルを「自分の」に保存
       </button>
-      {savedStyle && <p className="muted small">「{savedStyle}」として保存しました。名前や細かい所は「テキストスタイル」の画面で直せます。</p>}
+      {savedStyle && <p className="muted small">「{savedStyle}」を保存しました</p>}
     </>
   );
 }
@@ -2093,9 +2082,6 @@ function CardFrameSection({
               />
             </Field>
           </div>
-          <p className="muted small">
-            台紙の大きさは本文に合わせて決まります。幅は「折り返し幅」で調整してください。
-          </p>
         </>
       )}
     </>
@@ -2205,17 +2191,14 @@ function SpeakerSection({ text, set }: { text: TextProps; set: (changes: Partial
         {busy ? '声を調べています…' : '残りを声で振り分けて色を付ける'}
       </button>
       {!ready && (
-        <p className="muted small">
-          まず「話者1」「話者2」の行をそれぞれ 1 つずつ選んで、上の「話者」で印を付けてください。
-          その 2 行を手本にして、残りを振り分けます。
-        </p>
+        <p className="muted small">話者1・話者2 の行に 1 つずつ印を付けると使えます</p>
       )}
       {note && <p className="muted small">{note}</p>}
       {unsureRows.length > 0 && (
         <div className="review-list" role="group" aria-label="話者の要確認">
           <div className="review-head">
             <strong>要確認 {unsureRows.length} 行</strong>
-            <span className="muted small">だれの声か決めきれなかった字幕です。聞いて確かめて、どちらか選んでください。</span>
+            <span className="muted small">決めきれなかった字幕（聞いて選んでください）</span>
           </div>
           <ul>
             {unsureRows.map((row) => (
@@ -2251,10 +2234,6 @@ function SpeakerSection({ text, set }: { text: TextProps; set: (changes: Partial
           </ul>
         </div>
       )}
-      <p className="muted small">
-        声の高さと音色で判断します。同じ人でもささやくと外れることがあるので、
-        決めきれなかった行には色を付けず、「要確認」に並べます。
-      </p>
     </>
   );
 }

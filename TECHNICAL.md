@@ -385,6 +385,7 @@ whisper は声の無い所を渡されると、黙るのではなく**言葉を�
 ### インスペクタのまとまり（開け閉め）
 
 - `components/editor/InspectorSection.tsx`。`<details>` に見出しと**今の値の要約**を付けたもの。開け閉めは `localStorage` の `vivid.inspectorSections`（`id` ごと）に覚え、クリップを選び直しても同じ形で開く。かんたん表示は `defaultOpen` を少なめにするだけで、中身は同じ（前は「かんたん」と「くわしく」で同じ中身を 2 回書いていて、話す人と台紙の欄が 2 回ずつ出ていた）
+- まとまりは 1 枚ずつ枠で囲んだカード。説明は本文に出さない: `Field` の `hint` は `.inspector-scope` の中では隠して `title` に回し、まとまりの説明は `help` で見出しの「?」（`Hint`、指は長押し）に出す
 - テキストのスタイルは、種類のつまみで 1 種類ぶんだけ並べる（最後に見た種類は `vivid.textStyleGroup`）。ボタンの見本はプリセットの色・フチ・背景を CSS で写したもの（`StyleSwatch`）。いま当たっているものは、フォント・大きさ・太さ・色・フチ・背景が同じプリセット（`matchingPreset`）
 - 入場の動きの「ふわっと」（`rise`）は 36px 浮き上がり、「ぷるん」（`stretch`）は縦を `1 − e^{−7t}·cos(3.2πt)` で伸ばし、縦が縮んでいる間は横を最大 1.35 倍に広げる（`TextAnim.stretchX/Y`、`textAnimation` を書き出して自己試験で確かめる）
 - ルック（`presets.ts` の `applyLook`）は、動き（`MOTION_EFFECTS`）を残して色のエフェクトだけを入れ替える。いま当たっているルックは `activeLook`（時間の効かせ方を付けた色は、ルックとみなさない）

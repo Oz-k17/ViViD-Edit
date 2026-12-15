@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { Hint } from '../Hint';
 
 const STORE = 'vivid.inspectorSections';
 
@@ -27,8 +28,11 @@ export function InspectorSection({
   title,
   summary,
   defaultOpen = false,
+  help,
   children,
 }: {
+  /** まとまりの説明。本文には出さず、見出しの「?」にカーソル（指なら長押し）で出す。 */
+  help?: string;
   /** 開け閉めを覚えるための名前（タブをまたいで同じものは同じ名前に）。 */
   id: string;
   title: string;
@@ -52,6 +56,13 @@ export function InspectorSection({
     >
       <summary>
         <span className="insp-section-title">{title}</span>
+        {help && (
+          <Hint title={title} desc={help}>
+            <span className="insp-help" role="img" aria-label={`${title}の説明`} onClick={(e) => e.preventDefault()}>
+              ?
+            </span>
+          </Hint>
+        )}
         {summary && <span className="insp-section-summary">{summary}</span>}
       </summary>
       <div className="insp-section-body">{children}</div>

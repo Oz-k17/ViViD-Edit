@@ -5376,18 +5376,34 @@ input[type='radio'] {
   gap: 6px 10px;
 }
 
-/* インスペクタのまとまり（InspectorSection）。閉じると見出しと要約の 1 行だけ。 */
+/* インスペクタのまとまり（InspectorSection）。1 まとまり = 1 枚のカード。閉じると見出しと要約の 1 行だけ。 */
+.inspector-scope {
+  display: contents;
+}
+
+/* 欄ごとの説明文は出さない（見出しにカーソルを合わせると title で出る）。 */
+.inspector-scope .field-hint {
+  display: none;
+}
+
 .insp-section {
-  border-top: 1px solid var(--line-soft);
-  padding: 2px 0;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 0 12px;
+  margin-top: 10px;
+}
+
+.insp-section[open] {
+  border-color: color-mix(in srgb, var(--text) 18%, transparent);
 }
 
 .insp-section > summary {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
-  min-height: 40px;
-  padding: 8px 2px;
+  min-height: 44px;
+  padding: 6px 0;
   cursor: pointer;
   list-style: none;
   user-select: none;
@@ -5400,24 +5416,40 @@ input[type='radio'] {
 .insp-section > summary::before {
   content: '';
   flex: none;
-  align-self: center;
   width: 7px;
   height: 7px;
   border-right: 2px solid var(--text-dim);
   border-bottom: 2px solid var(--text-dim);
   transform: rotate(-45deg);
   transition: transform 0.15s ease;
-  margin-right: 2px;
+  margin: 0 4px 0 2px;
 }
 
 .insp-section[open] > summary::before {
   transform: rotate(45deg);
 }
 
+.insp-section[open] > summary {
+  border-bottom: 1px solid var(--line-soft);
+}
+
 .insp-section-title {
-  font-weight: 600;
-  font-size: var(--ios-subhead);
+  font-weight: 700;
+  font-size: var(--ios-callout);
   flex: none;
+}
+
+.insp-help {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-dim);
+  border: 1px solid var(--line);
+  cursor: help;
 }
 
 .insp-section-summary {
@@ -5435,7 +5467,11 @@ input[type='radio'] {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 2px 0 12px;
+  padding: 10px 0 12px;
+}
+
+.insp-section-body > hr {
+  margin: 2px 0;
 }
 
 /* テロップのスタイル: 種類を切り替えて、その種類の見本だけを並べる。 */
