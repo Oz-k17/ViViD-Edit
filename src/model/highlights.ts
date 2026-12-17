@@ -179,6 +179,8 @@ export interface DraftOptions {
   titleStyle?: Partial<TextProps> | null;
   /** 1 本にまとめるときの id（呼ぶ側で先に決める）。null ならまとめない。 */
   nestId?: string | null;
+  /** 素材の音に掛ける音量（`draftVolume` で決めたもの）。無ければそのまま。 */
+  volume?: number | null;
 }
 
 /** 見出しの仮の文言（確かめリストが「書き換えて」と知らせる）。 */
@@ -199,6 +201,11 @@ export function buildDraft(
   if (!lane) return base;
   const clip = { ...clipFromAsset(asset, lane.id, 0), sourceIn: range.start, duration: range.end - range.start };
   let seq = placeWithSound(empty, [clip], false, () => asset.hasAudio !== false);
+  // 音量は切る前に入れる（詰めて分かれたかけら・3 分割の帯は、ここから写される）。
+  const volume = options.volume;
+  if (volume != null && volume > 0 && volume !== 1) {
+    seq = { ...seq, clips: seq.clips.map((c) => (c.mediaId === asset.id ? { ...c, volume } : c)) };
+  }
 
   if (options.keep) seq = removeRanges(seq, clip.id, cutRanges(clip, options.keep)).sequence;
 

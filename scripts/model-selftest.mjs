@@ -463,6 +463,49 @@ eq('空文字', wrap('', 10), ['']);
   const title = flat.clips.find((c) => c.kind === 'text');
   check('見出しは型の体裁で、下書き全体に出る', title?.text.color === '#ff00aa' && Math.abs(title.duration - 40) < 0.01 && title.text.content === '見出しを入れる');
   check('音は 1 本ぶんだけ鳴る', flat.clips.filter((c) => c.kind === 'audio').length === 2 && videos.filter((c) => !c.muted).length === 0);
+
+  // 下書きの音量
+  const loud = flattenNests(buildDraft(seq, asset, { start: 570, end: 615 }, { threeBand: true, keep, kit, nestId: 'draft2', volume: 1.6 }));
+  const sounding = loud.clips.filter((c) => c.kind === 'audio');
+  check('音量を入れると、詰めて分かれた音のかけら全部に入る', sounding.length === 2 && sounding.every((c) => c.volume === 1.6));
+  check('音量を入れなければ、そのまま（100%）', flat.clips.filter((c) => c.kind === 'audio').every((c) => c.volume === 1));
+
+  const { draftVolume, DRAFT_MAX_VOLUME } = await import('../src/model/audioFinish.ts');
+  const { measureLoudness } = await import('../src/analysis/audio/lufs.ts');
+  const sr = 48000;
+  // 話し声の代わり: 1 kHz の正弦（振幅 a）が鳴る所と、無音の所を並べる。
+  const tone = (parts) => {
+    const n = parts.reduce((m, p) => m + Math.round(p.sec * sr), 0);
+    const d = new Float32Array(n);
+    let at = 0;
+    for (const p of parts) {
+      const len = Math.round(p.sec * sr);
+      for (let i = 0; i < len; i++) d[at + i] = p.amp * Math.sin((2 * Math.PI * 1000 * (at + i)) / sr);
+      at += len;
+    }
+    return { sampleRate: sr, numberOfChannels: 1, length: n, getChannelData: () => d };
+  };
+  const scaled = (buf, g) => { const d = Float32Array.from(buf.getChannelData(0), (x) => x * g); return { ...buf, getChannelData: () => d }; };
+  const quiet = tone([{ sec: 6, amp: 0.18 }]);
+  const vq = draftVolume(quiet, 100, null);
+  const resultQ = measureLoudness(scaled(quiet, vq.volume)).integratedLufs;
+  check('小さい音は、上げて -14 LUFS にそろう', vq.limitedBy === 'none' && vq.volume > 1 && Math.abs(resultQ + 14) < 0.15, `${vq.volume} ${resultQ}`);
+  const hot = tone([{ sec: 6, amp: 0.7 }]);
+  const vh = draftVolume(hot, 0, null);
+  check('大きい音は、下げて -14 LUFS にそろう', vh.volume < 1 && Math.abs(measureLoudness(scaled(hot, vh.volume)).integratedLufs + 14) < 0.15, String(vh.volume));
+  // 詰める間（BGM などで静かだが無音ではない）も含めて測ると、小さく見積もる。残す所だけで測る。
+  const gappy = tone([{ sec: 3, amp: 0.18 }, { sec: 6, amp: 0.08 }, { sec: 3, amp: 0.18 }]);
+  const kept = draftVolume(gappy, 50, [{ start: 50, end: 53 }, { start: 59, end: 62 }]);
+  check('残す所だけを測る（詰めた間の静かな音で数字がずれない）', Math.abs(kept.volume - vq.volume) <= 0.02, `${kept.volume} vs ${vq.volume}`);
+  check('測った値と上げたあとの値を返す', kept.beforeLufs !== null && Math.abs(kept.afterLufs + 14) < 0.15);
+  // ピークの立った音: 平均は小さいが、ところどころ天井近くまで鳴る → ピークで止める
+  const spiky = tone([{ sec: 2, amp: 0.05 }, { sec: 0.05, amp: 0.95 }, { sec: 2, amp: 0.05 }]);
+  const vs = draftVolume(spiky, 0, null);
+  check('上げると割れる音は、天井（-1 dBTP）の手前で止める', vs.limitedBy === 'peak' && measureLoudness(scaled(spiky, vs.volume)).truePeakDb <= -1 + 1e-6, `${vs.limitedBy} ${vs.volume}`);
+  const whisper = tone([{ sec: 6, amp: 0.01 }]);
+  const vw = draftVolume(whisper, 0, null);
+  check('ずっと小さい音は、つまみの上限（200%）で止める', vw.limitedBy === 'max' && vw.volume === DRAFT_MAX_VOLUME);
+  check('無音は測れないので、そのまま', draftVolume(tone([{ sec: 4, amp: 0 }]), 0, null).volume === 1);
 }
 
 // ---- わたし辞書 ----

@@ -4,6 +4,7 @@ import { planJetCut } from '../../analysis/audio/silence';
 import { formatTime, type MediaAsset } from '../../engine/media';
 import { decodeAssetAudioRange } from '../../engine/offline-export';
 import { player } from '../../engine/player';
+import { draftVolume } from '../../model/audioFinish';
 import { uid } from '../../model/factory';
 import { buildDraft } from '../../model/highlights';
 import { PEAK_HANDOFF_KEY, matchesRecording, parsePeakList, type PeakItem, type PeakList } from '../../model/peakList';
@@ -25,6 +26,17 @@ function handedOffList(): PeakList | null {
   }
 }
 
+/** 音量をそろえた結果を一言で。 */
+export function levelSummary(v: ReturnType<typeof draftVolume>): string {
+  const pct = `${Math.round(v.volume * 100)}%`;
+  const lufs = (x: number | null) => (x === null ? '?' : (Math.round(x * 10) / 10).toFixed(1));
+  if (v.limitedBy === 'unmeasurable') return '音が小さすぎて音量を測れなかったので、音量はそのままです。';
+  const base = `音量を ${pct} にしました（${lufs(v.beforeLufs)} → ${lufs(v.afterLufs)} LUFS）。`;
+  if (v.limitedBy === 'peak') return `${base}これ以上上げると音が割れるので、ここで止めました。書き出しの「音量（試験的）」で仕上げると、目標まで届きます。`;
+  if (v.limitedBy === 'max') return `${base}音量の上限（200%）で止めました。書き出しの「音量（試験的）」で仕上げると、目標まで届きます。`;
+  return base;
+}
+
 /**
  * おまかせ下書き。長い録画の見どころを、そのまま下書き（切り出し → 間を詰める → 3 分割）にする。
  *
@@ -41,6 +53,7 @@ export function DraftFinder({ asset }: { asset: MediaAsset }) {
   });
   const [note, setNote] = useState<string | null>(null);
   const [tempo, setTempo] = useState(true);
+  const [level, setLevel] = useState(asset.hasAudio !== false);
   const [threeBand, setThreeBand] = useState(asset.kind === 'video');
   const [confirming, setConfirming] = useState<number | null>(null);
   const [building, setBuilding] = useState(false);
@@ -92,21 +105,31 @@ export function DraftFinder({ asset }: { asset: MediaAsset }) {
     setConfirming(null);
     videoRef.current?.pause();
     try {
-      // 間を詰めるなら、候補の範囲だけを細かく（20ms ごとに）測る。
+      // 間を詰める・音量をそろえるなら、候補の範囲の音だけを読む（長い録画を丸ごとは読まない）。
       let keep: TimeRange[] | null = null;
-      if (tempo) {
-        const decoded = await decodeAssetAudioRange(asset.id, item.start, item.end);
-        if (decoded) {
+      let volume: number | null = null;
+      let levelNote: string | null = null;
+      const wantsLevel = level && asset.hasAudio !== false;
+      if (tempo || wantsLevel) {
+        const decoded = await decodeAssetAudioRange(asset.id, item.start, item.end).catch(() => null);
+        if (decoded && tempo) {
           const plan = planJetCut(analyzeLoudness(decoded.buffer), { mode: 'level', ...tempoOptions(0.5) });
           keep = plan.keep.map((r) => ({ start: r.start + decoded.start, end: r.end + decoded.start }));
+        }
+        if (decoded && wantsLevel) {
+          // 残す所だけを測る（詰めた間の無音で、大きさを低く見積もらないように）。
+          const v = draftVolume(decoded.buffer, decoded.start, keep);
+          volume = v.volume;
+          levelNote = levelSummary(v);
         }
       }
       const nestId = uid('cl');
       const titleStyle = TEXT_PRESETS.find((preset) => preset.key === 'title')?.text ?? null;
       const kind = asset.kind;
-      apply((seq) => buildDraft(seq, { ...asset, kind }, { start: item.start, end: item.end }, { keep, threeBand, kit, titleStyle, nestId }));
+      apply((seq) => buildDraft(seq, { ...asset, kind }, { start: item.start, end: item.end }, { keep, threeBand, kit, titleStyle, nestId, volume }));
       setSelection([nestId]);
       player.seek(0);
+      setNote(levelNote);
     } finally {
       setBuilding(false);
     }
@@ -153,6 +176,7 @@ export function DraftFinder({ asset }: { asset: MediaAsset }) {
             </button>
           </p>
           <Toggle label="間を詰める（ふつう）" checked={tempo} onChange={setTempo} />
+          {asset.hasAudio !== false && <Toggle label="音量をそろえる" checked={level} onChange={setLevel} />}
           {asset.kind === 'video' && (
             <Toggle label={kit ? `3 分割に組む（自分の型「${kitTemplate?.name}」）` : '3 分割に組む'} checked={threeBand} onChange={setThreeBand} />
           )}
