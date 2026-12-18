@@ -1,3 +1,4 @@
+import { markersOf, removeMarker } from '../../model/markers';
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { formatTime, assetHasSound, mediaRegistry } from '../../engine/media';
 import { player } from '../../engine/player';
@@ -180,6 +181,7 @@ interface Props {
 
 export function MultiTimeline({ pps, setPps, onPickTransition, compact = false }: Props) {
   const { sequence, rootSequence, nestPath, enterNest, exitNest, apply, selection, setSelection, editMode, setEditMode, insertMode, setInsertMode, markIn, markOut } = useEditor();
+  const markerCount = sequence.markers?.length ?? 0;
   const { settings, updateSettings } = useApp();
   const rowScale = settings.timelineRowScale ?? DEFAULT_ROW_SCALE;
   noteClips(sequence.clips);
@@ -653,6 +655,24 @@ export function MultiTimeline({ pps, setPps, onPickTransition, compact = false }
         <button type="button" onClick={actions.nextEdit} title={`次の切れ目へ${hint('nextEdit')}`}>
           <Icon name="step-forward" size={14} label="次の切れ目へ" />
         </button>
+        <span className="tl-sep" />
+        <TlHint
+          title="印を置く"
+          alias="マーカー"
+          keys={key('addMarker')}
+          desc="いまの再生位置に印を付けます。目盛りの上の印を押すと、そこへ飛びます（名前を直す・消すもそこから）。印は時刻に留まり、クリップを動かしても付いて動きません。"
+        >
+          <button type="button" className="tl-add-marker" onClick={actions.addMarker}>
+            <Icon name="bookmark" size={14} />
+            <Name plain="印を置く" alias="マーカー" />
+          </button>
+        </TlHint>
+        <button type="button" onClick={actions.prevMarker} disabled={markerCount === 0} title={`前の印へ${hint('prevMarker')}`}>
+          <Icon name="step-back" size={14} label="前の印へ" />
+        </button>
+        <button type="button" onClick={actions.nextMarker} disabled={markerCount === 0} title={`次の印へ${hint('nextMarker')}`}>
+          <Icon name="step-forward" size={14} label="次の印へ" />
+        </button>
       </div>
 
       </EasyNames.Provider>
@@ -688,6 +708,7 @@ export function MultiTimeline({ pps, setPps, onPickTransition, compact = false }
               />
             )}
             <Ruler pps={pps} duration={duration} view={view} onScrub={scrub} />
+            <MarkerRow pps={pps} />
             <div
               className="tl-lanes"
               ref={lanesRef}
@@ -828,6 +849,66 @@ function Ruler({
           {formatTime(t)}
         </span>
       ))}
+    </div>
+  );
+}
+
+/**
+ * 目盛りのすぐ下に並ぶ印（マーカー）。押すとそこへ飛び、名前を直す・消すの小窓が開く。
+ * 「確かめて」の印（おまかせ下書きなどが付ける）は色を変える。
+ */
+function MarkerRow({ pps }: { pps: number }) {
+  const { sequence, apply } = useEditor();
+  const [openId, setOpenId] = useState<string | null>(null);
+  const markers = markersOf(sequence);
+  const open = markers.find((m) => m.id === openId) ?? null;
+  if (markers.length === 0) return null;
+  return (
+    <div className="tl-markers">
+      {markers.map((m) => (
+        <button
+          key={m.id}
+          type="button"
+          className={`tl-marker kind-${m.kind ?? 'note'}${m.id === openId ? ' open' : ''}`}
+          style={{ left: m.time * pps }}
+          title={`${m.label}（${formatTime(m.time)}）`}
+          aria-label={`印: ${m.label}`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => {
+            player.seek(m.time);
+            setOpenId(m.id === openId ? null : m.id);
+          }}
+        />
+      ))}
+      {open && (
+        <div className="tl-marker-pop" style={{ left: open.time * pps }} role="dialog" aria-label="印">
+          <input
+            type="text"
+            value={open.label}
+            aria-label="印の名前"
+            onChange={(e) => {
+              const label = e.target.value;
+              apply((seq) => ({ ...seq, markers: (seq.markers ?? []).map((x) => (x.id === open.id ? { ...x, label } : x)) }), `marker:${open.id}`);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === 'Escape') setOpenId(null);
+            }}
+          />
+          <button
+            type="button"
+            className="danger"
+            onClick={() => {
+              apply((seq) => removeMarker(seq, open.id));
+              setOpenId(null);
+            }}
+          >
+            消す
+          </button>
+          <button type="button" className="ghost" aria-label="閉じる" onClick={() => setOpenId(null)}>
+            <Icon name="xmark" size={12} />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

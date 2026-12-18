@@ -268,6 +268,16 @@ export interface Clip {
   name?: string;
 }
 
+/** タイムラインの印（`model/markers.ts`）。 */
+export interface Marker {
+  id: string;
+  /** 秒（シーケンスの頭から）。 */
+  time: number;
+  label: string;
+  /** 印の種類。`check` は「確かめてほしい所」（おまかせ下書きなどが付ける）。 */
+  kind?: 'note' | 'peak' | 'check';
+}
+
 export interface Sequence {
   fps: number;
   aspect: AspectKey;
@@ -276,6 +286,8 @@ export interface Sequence {
   background: string;
   tracks: Track[];
   clips: Clip[];
+  /** 印。古い保存ファイルには無い。 */
+  markers?: Marker[];
 }
 
 export interface Project {

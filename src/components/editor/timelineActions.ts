@@ -12,6 +12,8 @@ import {
 import { nudgeByMode } from '../../model/editModes';
 import { copyClips, duplicateClips, pasteClips, type ClipBundle } from '../../model/clipboard';
 import { removeClips, splitAt } from '../../model/ops';
+import { addMarker, nearestMarker } from '../../model/markers';
+import { uid } from '../../model/factory';
 import { useApp } from '../../store/app';
 import { toast } from '../Toast';
 import { useEditor } from '../../store/editor';
@@ -68,6 +70,19 @@ export function useTimelineActions() {
         setMarks(markIn !== null && markIn < t ? markIn : null, t);
       },
       clearMarks: () => setMarks(null, null),
+      /** 再生位置に印を置く。名前は「印 N」（印の一覧から直せる）。 */
+      addMarker: () => {
+        const time = player.time;
+        apply((seq) => addMarker(seq, { id: uid('mk'), time, label: `印 ${(seq.markers?.length ?? 0) + 1}`, kind: 'note' }));
+      },
+      prevMarker: () => {
+        const t = nearestMarker(sequence, player.time, -1);
+        if (t !== null) player.seek(t);
+      },
+      nextMarker: () => {
+        const t = nearestMarker(sequence, player.time, 1);
+        if (t !== null) player.seek(t);
+      },
       lift: () => {
         if (range) apply((seq) => liftRange(seq, unlockedTrackIds(seq), range[0], range[1]));
       },

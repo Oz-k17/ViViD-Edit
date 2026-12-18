@@ -6,7 +6,7 @@ import { decodeAssetAudioRange } from '../../engine/offline-export';
 import { player } from '../../engine/player';
 import { draftVolume } from '../../model/audioFinish';
 import { uid } from '../../model/factory';
-import { buildDraft } from '../../model/highlights';
+import { buildDraft, isWeakCandidate } from '../../model/highlights';
 import { PEAK_HANDOFF_KEY, matchesRecording, parsePeakList, type PeakItem, type PeakList } from '../../model/peakList';
 import { tempoOptions, type TimeRange } from '../../model/tempo';
 import { TEXT_PRESETS } from '../../presets';
@@ -65,6 +65,7 @@ export function DraftFinder({ asset }: { asset: MediaAsset }) {
   const kit = kitTemplate?.kind === 'kit' ? kitTemplate.kit : null;
   const timelineEmpty = sequence.clips.length === 0;
   const items = peakList ? [...peakList.items].sort((a, b) => b.score - a.score) : [];
+  const best = items[0]?.score ?? 0;
 
   // 別のタブでピーク探しから送られてきたら、開いたままでも受け取る。
   useEffect(() => {
@@ -126,7 +127,7 @@ export function DraftFinder({ asset }: { asset: MediaAsset }) {
       const nestId = uid('cl');
       const titleStyle = TEXT_PRESETS.find((preset) => preset.key === 'title')?.text ?? null;
       const kind = asset.kind;
-      apply((seq) => buildDraft(seq, { ...asset, kind }, { start: item.start, end: item.end }, { keep, threeBand, kit, titleStyle, nestId, volume }));
+      apply((seq) => buildDraft(seq, { ...asset, kind }, { start: item.start, end: item.end }, { keep, threeBand, kit, titleStyle, nestId, volume, peak: { time: item.peak, weak: isWeakCandidate(item.score, best), markerId: uid('mk') } }));
       setSelection([nestId]);
       player.seek(0);
       setNote(levelNote);
@@ -200,6 +201,11 @@ export function DraftFinder({ asset }: { asset: MediaAsset }) {
                   <span className="draft-time">
                     {formatTime(item.start)} 〜 {formatTime(item.end)}
                   </span>
+                  {isWeakCandidate(item.score, best) && (
+                    <span className="draft-weak" title="ほかの候補より盛り上がりの信号が弱い候補です。下書きにしたら、山の印の所を見て確かめてください。">
+                      弱め
+                    </span>
+                  )}
                 </div>
                 {item.reason && (
                   <div className="draft-reason">

@@ -52,6 +52,9 @@ export type ShortcutAction =
   | 'markIn'
   | 'markOut'
   | 'clearMarks'
+  | 'addMarker'
+  | 'prevMarker'
+  | 'nextMarker'
   | 'lift'
   | 'extract'
   | 'closeGap'
@@ -87,6 +90,9 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, string> = {
   markIn: '範囲の始めを決める（In 点）',
   markOut: '範囲の終わりを決める（Out 点）',
   clearMarks: '範囲を取り消す（In / Out を消す）',
+  addMarker: '印を置く（マーカー）',
+  prevMarker: '前の印へ',
+  nextMarker: '次の印へ',
   lift: '範囲を消す（リフト: 隙間を残す）',
   extract: '範囲を消して詰める（抽出）',
   closeGap: '再生ヘッドの隙間を詰める',
@@ -123,6 +129,9 @@ export const DEFAULT_SHORTCUTS: Record<ShortcutAction, string> = {
   markIn: 'KeyI',
   markOut: 'KeyO',
   clearMarks: 'mod+shift+KeyX',
+  addMarker: 'KeyM',
+  prevMarker: 'alt+KeyM',
+  nextMarker: 'shift+KeyM',
   lift: 'Semicolon',
   extract: 'Quote',
   closeGap: 'alt+Delete',

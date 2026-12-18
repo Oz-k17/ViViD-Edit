@@ -15,6 +15,7 @@
  * ここは計算だけ。音の大きさの列は engine/highlightScan.ts が作る。
  */
 
+import { addMarker, draftTimeOf } from './markers';
 import { buildThreeBand } from './threeBand';
 import { clipFromAsset, textClip } from './factory';
 import { goldenBands } from './layout';
@@ -181,6 +182,16 @@ export interface DraftOptions {
   nestId?: string | null;
   /** 素材の音に掛ける音量（`draftVolume` で決めたもの）。無ければそのまま。 */
   volume?: number | null;
+  /**
+   * 候補のいちばん盛り上がった秒（素材の秒）。あれば、下書きのその所に印（マーカー）を置く。
+   * `weak` なら「確かめて」の印にする（見どころとしての信号が弱い候補）。
+   */
+  peak?: { time: number; weak: boolean; markerId: string } | null;
+}
+
+/** 見どころとして弱い候補か（届いたリストのいちばん良いものの半分に満たない点数）。 */
+export function isWeakCandidate(score: number, best: number): boolean {
+  return best > 0 && score < best * 0.5;
 }
 
 /** 見出しの仮の文言（確かめリストが「書き換えて」と知らせる）。 */
@@ -196,7 +207,8 @@ export function buildDraft(
   range: { start: number; end: number },
   options: DraftOptions,
 ): Sequence {
-  const empty: Sequence = { ...base, clips: [] };
+  // 中身と一緒に、前の印も片付ける（置き換えた作品の印が残らないように）。
+  const empty: Sequence = { ...base, clips: [], markers: [] };
   const lane = tracksOf(empty, asset.kind === 'audio' ? 'audio' : 'video')[0];
   if (!lane) return base;
   const clip = { ...clipFromAsset(asset, lane.id, 0), sourceIn: range.start, duration: range.end - range.start };
@@ -228,6 +240,16 @@ export function buildDraft(
 
   if (options.nestId) {
     seq = nestClips(seq, seq.clips.map((c) => c.id), '下書き', options.nestId).sequence;
+  }
+  const peak = options.peak;
+  if (peak && peak.time >= range.start && peak.time <= range.end) {
+    const time = draftTimeOf(peak.time, range, options.keep ?? null);
+    seq = addMarker(seq, {
+      id: peak.markerId,
+      time,
+      label: peak.weak ? '山（見どころとしては弱め。見て確かめて）' : '山（いちばん盛り上がった所）',
+      kind: peak.weak ? 'check' : 'peak',
+    });
   }
   return seq;
 }

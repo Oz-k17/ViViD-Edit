@@ -508,6 +508,39 @@ eq('空文字', wrap('', 10), ['']);
   check('無音は測れないので、そのまま', draftVolume(tone([{ sec: 4, amp: 0 }]), 0, null).volume === 1);
 }
 
+// ---- 印（マーカー） ----
+{
+  const { addMarker, removeMarker, nearestMarker, markersOf, draftTimeOf } = await import('../src/model/markers.ts');
+  const { createSequence } = await import('../src/model/factory.ts');
+  const { buildDraft, isWeakCandidate } = await import('../src/model/highlights.ts');
+  let seq = createSequence();
+  seq = addMarker(seq, { id: 'b', time: 5, label: 'B' });
+  seq = addMarker(seq, { id: 'a', time: 2, label: 'A' });
+  check('印は時刻の順に並ぶ', markersOf(seq).map((m) => m.id).join() === 'a,b');
+  check('同じ所に重ねては置かない（押しっぱなしで増えない）', addMarker(seq, { id: 'c', time: 2.01, label: 'C' }) === seq);
+  check('マイナスの時刻は 0 に', addMarker(createSequence(), { id: 'z', time: -1, label: 'Z' }).markers[0].time === 0);
+  check('次の印へ', nearestMarker(seq, 2, 1) === 5 && nearestMarker(seq, 0, 1) === 2 && nearestMarker(seq, 5, 1) === null);
+  check('前の印へ', nearestMarker(seq, 5, -1) === 2 && nearestMarker(seq, 2, -1) === null && nearestMarker(seq, 9, -1) === 5);
+  check('印を消す', markersOf(removeMarker(seq, 'a')).map((m) => m.id).join() === 'b');
+  check('古い保存ファイル（印なし）でも動く', nearestMarker(createSequence(), 0, 1) === null && markersOf(createSequence()).length === 0);
+
+  const range = { start: 100, end: 130 };
+  const keep = [{ start: 100, end: 110 }, { start: 115, end: 130 }];
+  check('下書きの時刻: 詰めない所はそのまま', draftTimeOf(105, range, null) === 5);
+  check('下書きの時刻: 詰めた後ろは、詰めた分だけ前', draftTimeOf(120, range, keep) === 15);
+  check('下書きの時刻: 詰めて消えた所は、次に残した所の頭', draftTimeOf(112, range, keep) === 10);
+
+  const asset = { id: 'rec', kind: 'video', duration: 600, width: 1920, height: 1080 };
+  const old = addMarker(createSequence(), { id: 'old', time: 1, label: '前の作品の印' });
+  const d = buildDraft(old, asset, range, { threeBand: false, keep, nestId: 'n1', peak: { time: 120, weak: false, markerId: 'pk' } });
+  check('下書きに山の印が付く（詰めたあとの位置）', d.markers.length === 1 && d.markers[0].id === 'pk' && d.markers[0].kind === 'peak' && d.markers[0].time === 15);
+  check('下書きにすると、前の作品の印は片付く', !d.markers.some((m) => m.id === 'old'));
+  const w = buildDraft(createSequence(), asset, range, { threeBand: false, peak: { time: 120, weak: true, markerId: 'pk' } });
+  check('弱い候補の山は「確かめて」の印', w.markers[0].kind === 'check' && w.markers[0].time === 20);
+  check('山が範囲の外なら印は付けない', (buildDraft(createSequence(), asset, range, { threeBand: false, peak: { time: 200, weak: false, markerId: 'pk' } }).markers ?? []).length === 0);
+  check('弱い候補: いちばん良い候補の半分未満', isWeakCandidate(0.4, 1) && !isWeakCandidate(0.5, 1) && !isWeakCandidate(0, 0));
+}
+
 // ---- わたし辞書 ----
 {
   const { learnCorrection, addEntry, applyDictionary, applyToCaptions, countHits } = await import('../src/model/dictionary.ts');
