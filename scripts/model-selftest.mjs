@@ -2531,6 +2531,28 @@ eq('空文字', wrap('', 10), ['']);
   eq('切った映像・音には短いフェードアウト（テロップには付けない）', [by('v2').fadeOut, by('a').fadeOut, by('t').fadeOut, by('v1').fadeOut], [0.3, 0.3, 0, 0]);
   check('3 分の版: 縦長で 3 分を超えるときだけ作る', B.needsShortVersion('9:16', seq) && !B.needsShortVersion('16:9', seq) && !B.needsShortVersion('9:16', cut));
   eq('「3 分までに切った版」を選ぶと、そのシーケンス', B.variantSequence(seq, 'short').clips.length, 4);
+
+  // 話の切れ目で切る
+  const near = (name, a, b) => check(name, Math.abs(a - b) < 1e-6, String(a));
+  const cap = (id, start, duration) => F.textClip(t1.id, start, duration, { content: id, role: 'caption' });
+  const talk = (caps, extra = []) => ({ ...seq, clips: [clip('rec', v1, 'video', 0, 240), clip('snd', a1, 'audio', 0, 240), ...caps, ...extra] });
+  // 字幕が 3:00 をまたぐ: その字幕の言い出す直前で切る
+  const across = talk([cap('c1', 170, 6), cap('c2', 177, 5)]);
+  near('字幕が 3:00 をまたぐなら、その字幕を言い出す直前で切る', B.shortCutPoint(across, 180), 177);
+  near('つながった字幕の間では切らず、言い出す前で切る', B.shortCutPoint(talk([cap('c1', 170, 6), cap('c2', 176, 6)]), 180), 170);
+  near('間が短くても（0.2 秒）、次を言い出す前で切る', B.shortCutPoint(talk([cap('c1', 160, 16), cap('c2', 176.2, 5)]), 180), 176.2);
+  near('上限の時刻が字幕と字幕の間なら、上限ちょうど', B.shortCutPoint(talk([cap('c1', 160, 16), cap('c2', 178, 5)]), 177), 177);
+  check('切った版に、言いかけの字幕は入らない', !B.variantSequence(across, 'short').clips.some((c) => c.text?.content === 'c2'));
+  near('3:00 で字幕が出ていなければ、ちょうど 3:00 で切る（手前の字幕の終わりより後ろ）', B.shortCutPoint(talk([cap('c1', 170, 6), cap('c2', 181, 3)]), 180), 180);
+  // 間を詰めた継ぎ目で切る（字幕なし）
+  const jet = { ...seq, clips: [clip('p1', v1, 'video', 0, 172.4), clip('p2', v1, 'video', 172.4, 60)] };
+  near('字幕が無ければ、手前の継ぎ目（間を詰めた所）で切る', B.shortCutPoint(jet, 180), 172.4);
+  const jetCut = B.variantSequence(jet, 'short');
+  eq('継ぎ目ちょうどで切っても、そこで終わる映像に短いフェードアウト', [jetCut.clips.length, jetCut.clips[0].fadeOut], [1, 0.3]);
+  check('切り落とすものが無ければ、フェードは付けない', B.trimToLength(jet, 300).clips.every((c) => c.fadeOut === 0));
+  near('継ぎ目が遠すぎる（15 秒より前）なら、3:00 ちょうど', B.shortCutPoint({ ...seq, clips: [clip('p1', v1, 'video', 0, 150), clip('p2', v1, 'video', 150, 90)] }, 180), 180);
+  near('しゃべっている途中の継ぎ目では切らず、言い出す前で切る', B.shortCutPoint(talk([cap('c1', 170, 12)], [clip('p3', v1, 'video', 175, 30)]), 180), 170);
+  near('1 本の録画をそのまま置いただけなら、3:00 ちょうど（いままでどおり）', B.shortCutPoint(talk([]), 180), 180);
 }
 
 {
