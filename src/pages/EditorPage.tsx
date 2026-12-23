@@ -7,6 +7,8 @@ import { MediaPanel, importFiles, removeBuiltInSoundEffects } from '../component
 import { ScriptPanel } from '../components/editor/ScriptPanel';
 import { GettingStarted } from '../components/editor/GettingStarted';
 import { ChatEditDialog } from '../components/editor/ChatEditDialog';
+import { AutoFinishDialog } from '../components/editor/AutoFinishDialog';
+import { toast } from '../components/Toast';
 import { MobileEditor } from '../components/editor/MobileEditor';
 import { MultiTimeline } from '../components/editor/MultiTimeline';
 import { useTimelineActions } from '../components/editor/timelineActions';
@@ -43,11 +45,13 @@ function Workspace({
   setPps,
   onPickTransition,
   onAddText,
+  onAutoFinish,
 }: {
   pps: number;
   setPps: (value: number | ((prev: number) => number)) => void;
   onPickTransition: (clipId: string) => void;
   onAddText: () => void;
+  onAutoFinish: () => void;
 }) {
   const { apply, selection } = useEditor();
   const { settings, updatePanels } = useApp();
@@ -63,6 +67,7 @@ function Workspace({
         setPps={setPps}
         onPickTransition={onPickTransition}
         onAddText={onAddText}
+        onAutoFinish={onAutoFinish}
         onSplit={() => apply((seq) => splitAt(seq, player.time, selection))}
       />
     );
@@ -93,7 +98,7 @@ function Workspace({
         )}
         <section className="stage">
           <PreviewStage />
-          {settings.uiMode === 'easy' && <GettingStarted />}
+          {settings.uiMode === 'easy' && <GettingStarted onPlaced={onAutoFinish} />}
         </section>
         {hasRight && (
           <DockSplitter
@@ -128,12 +133,14 @@ function TimelinePanel({
   onPickTransition,
   onAddText,
   onSplit,
+  onAutoFinish,
 }: {
   pps: number;
   setPps: (value: number | ((prev: number) => number)) => void;
   onPickTransition: (clipId: string) => void;
   onAddText: () => void;
   onSplit: () => void;
+  onAutoFinish: () => void;
 }) {
   const grip = useDockGrip();
   const hint = useShortcutHint();
@@ -150,6 +157,9 @@ function TimelinePanel({
         {/* ボタンは右端にまとめる。見出しとの間の余白が、掴むための場所になる。 */}
         <div className="panel-head-tail">
           <div className="panel-actions">
+            <button type="button" onClick={onAutoFinish} title="間を詰める・声の大きさ・見せ方・見出しを、まとめて 1 回で仕上げる">
+              おまかせで仕上げる
+            </button>
             <button type="button" onClick={() => setChatOpen(true)} title="「頭の 3 秒を切って」のように、言葉で編集を頼む（自分の Anthropic の API キーを使います）">
               AI に頼む
             </button>
@@ -193,12 +203,20 @@ export default function EditorPage() {
   const mobile = settings.layout === 'mobile';
   const [pps, setPps] = useState(60);
   const [showExport, setShowExport] = useState(false);
+  const [showFinish, setShowFinish] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [transitionFor, setTransitionFor] = useState<string | null>(null);
   const [dropping, setDropping] = useState(false);
 
   // 以前アプリが入れていた効果音を、1 度だけ片付ける（タイムラインで使っているものは残す）。
-  const { rootSequence } = useEditor();
+  const { rootSequence, nestPath } = useEditor();
+  const openFinish = () => {
+    if (nestPath.length > 0) {
+      toast('まとめたクリップの中では使えません（「外へ戻る」で戻ってください）');
+      return;
+    }
+    setShowFinish(true);
+  };
   useEffect(() => {
     const used = new Set<string>();
     const walk = (clips: typeof rootSequence.clips) => {
@@ -322,13 +340,14 @@ export default function EditorPage() {
       <TopBar onExport={() => setShowExport(true)} onHelp={() => setShowHelp(true)} />
 
       {mobile ? (
-        <MobileEditor pps={pps} setPps={setPps} onPickTransition={setTransitionFor} onAddText={addText} />
+        <MobileEditor pps={pps} setPps={setPps} onPickTransition={setTransitionFor} onAddText={addText} onAutoFinish={openFinish} />
       ) : (
         <DockProvider>
-          <Workspace pps={pps} setPps={setPps} onPickTransition={setTransitionFor} onAddText={addText} />
+          <Workspace pps={pps} setPps={setPps} onPickTransition={setTransitionFor} onAddText={addText} onAutoFinish={openFinish} />
         </DockProvider>
       )}
 
+      {showFinish && <AutoFinishDialog onClose={() => setShowFinish(false)} onExport={() => setShowExport(true)} />}
       {showExport && <ExportDialog onClose={() => setShowExport(false)} />}
       {transitionFor && <TransitionPicker clipId={transitionFor} onClose={() => setTransitionFor(null)} />}
       {showHelp && (

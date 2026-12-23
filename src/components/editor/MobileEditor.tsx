@@ -10,6 +10,7 @@ import { MultiTimeline } from './MultiTimeline';
 import { PreviewStage } from './PreviewStage';
 import { Icon } from '../Icon';
 import { ChatEditDialog } from './ChatEditDialog';
+import { SHOW_CAPTIONS_EVENT } from './AutoFinishDialog';
 import { GettingStarted } from './GettingStarted';
 import { toast } from '../Toast';
 import { thumbStyle } from '../ui';
@@ -32,11 +33,13 @@ export function MobileEditor({
   setPps,
   onPickTransition,
   onAddText,
+  onAutoFinish,
 }: {
   pps: number;
   setPps: (value: number | ((prev: number) => number)) => void;
   onPickTransition: (clipId: string) => void;
   onAddText: () => void;
+  onAutoFinish: () => void;
 }) {
   const { apply, selection, sequence } = useEditor();
   const easy = useApp().settings.uiMode === 'easy';
@@ -48,6 +51,16 @@ export function MobileEditor({
 
   const clamp = (value: number) =>
     Math.max(collapsedHeight, Math.min(Math.round(window.innerHeight * 0.72), value));
+
+  // 「字幕を付ける」を押したら、字幕の欄のある「編集」のシートを開く（畳んであれば広げる）。
+  useEffect(() => {
+    const show = () => {
+      setSheet('edit');
+      setHeight((h) => Math.max(h, Math.round(window.innerHeight * 0.5)));
+    };
+    window.addEventListener(SHOW_CAPTIONS_EVENT, show);
+    return () => window.removeEventListener(SHOW_CAPTIONS_EVENT, show);
+  }, []);
 
   // 画面を回したときに、はみ出したままにならないようにする
   useEffect(() => {
@@ -96,10 +109,13 @@ export function MobileEditor({
       {chatOpen && <ChatEditDialog onClose={() => setChatOpen(false)} />}
       <div className="mobile-stage">
         <PreviewStage />
-        {easy && <GettingStarted />}
+        {easy && <GettingStarted onPlaced={onAutoFinish} />}
       </div>
 
       <div className="mobile-actions">
+        <button type="button" onClick={onAutoFinish} title="間を詰める・声の大きさ・見せ方・見出しを、まとめて 1 回で">
+          おまかせ
+        </button>
         <button type="button" onClick={onAddText}>
           <Icon name="plus" />テロップ
         </button>

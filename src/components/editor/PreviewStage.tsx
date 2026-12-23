@@ -19,7 +19,7 @@ import {
 } from '../../engine/crop';
 import { mediaRegistry } from '../../engine/media';
 import { cropDestForSelection, cropDestFromRect, cropDestRect, keptDestRatio, renderFrame, type Rect } from '../../engine/renderer';
-import { clipAtTime, clipsOnTrack, splitAt } from '../../model/ops';
+import { clipAtTime, clipsOnTrack, sequenceDuration, splitAt } from '../../model/ops';
 import { flattenNests } from '../../model/nest';
 import { clipEnd, type Clip, type Sequence } from '../../model/types';
 import { useApp, useShortcutHint } from '../../store/app';
@@ -666,7 +666,8 @@ function Transport({ guides, onToggleGuides }: { guides: boolean; onToggleGuides
   const hint = useShortcutHint();
   const { sequence, apply, selection } = useEditor();
   const playing = usePlayerPlaying();
-  const duration = player.duration;
+  // player.duration は描いたあとに入れ替わるので、ここで読むと 1 つ前の長さになる（置いた直後が 0:00 のままだった）。
+  const duration = sequenceDuration(sequence);
   const frame = 1 / (sequence.fps || 30);
   const timeRef = useRef<HTMLSpanElement>(null);
   const scrubRef = useRef<HTMLInputElement>(null);

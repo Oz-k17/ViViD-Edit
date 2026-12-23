@@ -5,6 +5,7 @@
 
 import { applyUiScale, currentUiScale, wheelUiScale } from '../engine/uiScale';
 import { toast } from '../components/Toast';
+import type { FinishChoices } from '../model/autoFinish';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { setLang, type Lang } from '../i18n';
 import { uid } from '../model/factory';
@@ -352,6 +353,8 @@ export interface Settings {
   threeBandLayout?: string;
   /** まとめて書き出すときに作るもの。 */
   batchVariants?: ('captions' | 'clean' | 'short' | 'note')[];
+  /** おまかせで仕上げるの、前の選び方。 */
+  finish?: FinishChoices;
   /** 画面の拡大率（engine/uiScale.ts）。無ければ 100%。 */
   uiScale?: number;
 }

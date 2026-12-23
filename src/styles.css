@@ -5635,3 +5635,32 @@ input[type='radio'] {
 .topbar-actions button {
   white-space: nowrap;
 }
+
+/* ---------- おまかせで仕上げる ---------- */
+
+.auto-finish {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.finish-done {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.finish-done li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.finish-done li svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--accent);
+}

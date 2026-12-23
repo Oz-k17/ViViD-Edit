@@ -12,7 +12,7 @@ import { latestBatch } from '../../model/latestBatch';
 
 /**
  * 何も置いていないときだけ出す、はじめの案内。
- * 「素材を入れる → 切る → 文字 → 書き出す」の 4 手を、言葉で並べる。
+ * 「動画を選ぶ → おまかせで仕上げる → 見直して書き出す」の 3 手を、言葉で並べる。
  * 最初のボタンは、選んだ動画を読み込んで、そのままタイムラインの頭から並べる
  * （「読み込む」と「置く」を別々に覚えなくてよいように）。
  *
@@ -21,7 +21,7 @@ import { latestBatch } from '../../model/latestBatch';
  * 案内は「閉じる」で隠せる（タイムラインが空のあいだだけ。並べれば自然に消える）。
  */
 
-export function GettingStarted() {
+export function GettingStarted({ onPlaced }: { onPlaced: () => void }) {
   const { sequence, apply } = useEditor();
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -65,6 +65,8 @@ export function GettingStarted() {
       }
       return next;
     });
+    // 動画を並べたら、そのまま「おまかせで仕上げる」へ（道具の並んだ画面に、いきなり放り出さない）。
+    if (added.some((a) => a.kind === 'video')) onPlaced();
   };
 
   return (
@@ -81,16 +83,12 @@ export function GettingStarted() {
           <span>下のボタンで、編集したい動画を選びます（何本でも）。</span>
         </li>
         <li>
-          <strong>いらない所を切る</strong>
-          <span>切りたい所で止めて「分割」。いらない部分を選んで「削除」。</span>
+          <strong>おまかせで仕上げる</strong>
+          <span>間を詰める・声の大きさ・見出しを、まとめて 1 回で。</span>
         </li>
         <li>
-          <strong>文字を入れる</strong>
-          <span>「＋ テロップ」を押して、文字を打ちます。</span>
-        </li>
-        <li>
-          <strong>保存する</strong>
-          <span>右上の「書き出し」から動画の出力</span>
+          <strong>見直して、書き出す</strong>
+          <span>直したい所だけ直して、右上の「書き出し」。</span>
         </li>
       </ol>
       <input

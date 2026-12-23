@@ -74,6 +74,8 @@ import { TransitionHint, TransitionName } from './TransitionPicker';
 import { Hint } from '../Hint';
 import { EffectDemo, TextDemo, ThreeBandDemo, TimelineDemo } from '../demos';
 import { InspectorSection } from './InspectorSection';
+import { SHOW_CAPTIONS_EVENT, takeCaptionsWanted } from './AutoFinishDialog';
+import { captionTargets } from '../../model/autoFinish';
 
 type TabKey = 'props' | 'effects' | 'text' | 'emoji' | 'auto';
 
@@ -277,8 +279,20 @@ function SequenceInspector() {
  */
 function CaptionPanel() {
   const [open, setOpen] = useState(true);
+  const box = useRef<HTMLElement>(null);
+  // おまかせで仕上げたあとの「字幕を付ける」から来たら、開いてここまで送る。
+  useEffect(() => {
+    const show = () => {
+      if (!takeCaptionsWanted()) return;
+      setOpen(true);
+      window.setTimeout(() => box.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 60);
+    };
+    show();
+    window.addEventListener(SHOW_CAPTIONS_EVENT, show);
+    return () => window.removeEventListener(SHOW_CAPTIONS_EVENT, show);
+  }, []);
   return (
-    <section className="panel">
+    <section className="panel" ref={box}>
       <header className="panel-head">
         <h2>字幕</h2>
         <div className="panel-head-tail">
@@ -419,10 +433,12 @@ function WhisperSection({
   }, []);
 
   const sources = sequence.clips.filter((c) => c.mediaId && (c.kind === 'video' || c.kind === 'audio'));
-  const chosen = sources.find((c) => c.id === sourceId) ?? sources[0] ?? null;
+  // 何も選んでいないときは、タイムライン全部から（間を詰めて何本にも分かれていても、3 分割にまとめてあっても 1 回で）。
+  const everything = useMemo(() => captionTargets(sequence), [sequence]);
+  const chosen = sources.find((c) => c.id === sourceId) ?? null;
   // 選んでいるクリップがあれば、そのすべてから起こす。何も選んでいないときだけ、下の「どの素材から」を使う。
   const selectedSources = sources.filter((c) => selection.includes(c.id));
-  const targets = selectedSources.length > 0 ? selectedSources : chosen ? [chosen] : [];
+  const targets = selectedSources.length > 0 ? selectedSources : chosen ? [chosen] : everything;
   const mediaCount = new Set(targets.map((c) => c.mediaId)).size;
 
   if (!support) return null;
@@ -563,7 +579,7 @@ function WhisperSection({
       ) : null}
       <Field label={selectedSources.length > 0 ? 'どの素材から（クリップを選んでいないとき）' : 'どの素材から'}>
         <select value={chosen?.id ?? ''} onChange={(e) => setSourceId(e.target.value)} disabled={selectedSources.length > 0}>
-          {sources.length === 0 && <option value="">（タイムラインに映像か音がありません）</option>}
+          <option value="">{everything.length === 0 ? '（タイムラインに映像か音がありません）' : 'タイムライン全部'}</option>
           {sources.map((c) => (
             <option key={c.id} value={c.id}>
               {mediaRegistry.get(c.mediaId ?? '')?.name ?? c.mediaId} （{formatTime(c.start)} から）

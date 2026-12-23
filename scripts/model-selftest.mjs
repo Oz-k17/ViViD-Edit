@@ -568,6 +568,88 @@ eq('空文字', wrap('', 10), ['']);
   check('端では止まる', U.wheelUiScale(1.6, -100) === 1.6 && U.wheelUiScale(0.7, 100) === 0.7);
 }
 
+// ---- おまかせで仕上げる ----
+{
+  const A = await import('../src/model/autoFinish.ts');
+  const F = await import('../src/model/factory.ts');
+  const { placeWithSound } = await import('../src/model/links.ts');
+  const { flattenNests } = await import('../src/model/nest.ts');
+  const { titleOf } = await import('../src/model/batchExport.ts');
+  const { groupTranscribeTargets, mergeClipCues } = await import('../src/model/transcript.ts');
+  const { TEXT_PRESETS } = await import('../src/presets.ts');
+  const eqj = (name, a, b) => check(name, JSON.stringify(a) === JSON.stringify(b), JSON.stringify(a));
+  const near = (a, b, tol = 0.02) => Math.abs(a - b) < tol;
+  const base = F.createSequence();
+  const v1 = base.tracks.filter((t) => t.kind === 'video')[0];
+  const a2 = base.tracks.filter((t) => t.kind === 'audio')[1];
+  const t1 = base.tracks.find((t) => t.kind === 'text');
+  const sizes = { wide: { width: 1920, height: 1080 }, wide2: { width: 1280, height: 720 }, tall: { width: 1080, height: 1920 } };
+  const sizeOf = (id) => sizes[id] ?? null;
+  const asset = (id, duration) => ({ id, kind: 'video', duration, hasAudio: true, ...sizes[id] });
+  const put = (list) => {
+    let at = 0;
+    const clips = list.map(([id, d]) => { const c = F.clipFromAsset(asset(id, d), v1.id, at); at += d; return c; });
+    return placeWithSound(base, clips, false, () => true);
+  };
+  const end = (s) => Math.max(...s.clips.filter((c) => c.kind !== 'audio' || c.linkId).map((c) => c.start + c.duration));
+  const titleStyle = TEXT_PRESETS.find((p) => p.key === 'title').text;
+  const opt = (o = {}) => ({ look: 'cover', title: '', titleStyle, nestId: 'fin', ...o });
+
+  const two = put([['wide', 20], ['wide2', 10]]);
+  const ids = A.finishTargets(two).map((c) => c.id);
+  check('相手は、置いた動画（時刻の順）', ids.length === 2 && A.finishTargets(two)[0].mediaId === 'wide');
+  eqj('横長の動画だけなら、縦 3 段も選べる', A.availableLooks(two, sizeOf), ['cover', 'blur', 'three']);
+  eqj('縦長が混ざると、縦 3 段は出さない', A.availableLooks(put([['wide', 5], ['tall', 5]]), sizeOf), ['cover', 'blur']);
+  eqj('縦長の動画だけなら、見せ方は聞かない', A.availableLooks(put([['tall', 5]]), sizeOf), []);
+  eqj('横長の作品なら、見せ方は聞かない', A.availableLooks({ ...two, width: 1920, height: 1080 }, sizeOf), []);
+
+  const plans = [
+    { clipId: ids[0], keep: [{ start: 0, end: 5 }, { start: 8, end: 20 }], volume: 1.5 },
+    { clipId: ids[1], keep: [{ start: 1, end: 4 }, { start: 6, end: 10 }], volume: 0.8 },
+  ];
+  const r = A.applyFinish(two, plans, opt({ title: ' 大逆転 ' }), sizeOf);
+  check('2 本とも間を詰める（3 か所・6 秒）', r.cuts === 3 && near(r.removed, 6) && near(end(r.sequence), 24), `${r.cuts} ${r.removed} ${end(r.sequence)}`);
+  const vids = r.sequence.clips.filter((c) => c.kind === 'video').sort((a, b) => a.start - b.start);
+  check('詰めたあとは隙間なく並ぶ', vids.length === 4 && vids.every((c, i) => i === 0 || near(c.start, vids[i - 1].start + vids[i - 1].duration)));
+  check('残した所だけが残る（素材の秒）', vids.map((c) => Math.round(c.sourceIn)).join() === '0,8,1,6');
+  const snd = (id) => r.sequence.clips.filter((c) => c.kind === 'audio' && c.mediaId === id);
+  check('音量は、分かれたかけら全部に入る', snd('wide').length === 2 && snd('wide').every((c) => c.volume === 1.5) && snd('wide2').every((c) => c.volume === 0.8) && r.levelled === 2);
+  const title = r.sequence.clips.find((c) => c.kind === 'text');
+  check('見出しは、詰めたあとの全体に出る（前後の空白は取る）', title.text.content === '大逆転' && title.start === 0 && near(title.duration, 24) && r.titled);
+  check('入れた見出しは、書き出しの見出しとして見つかる', titleOf(r.sequence) === '大逆転');
+  check('元のシーケンスは変えない', two.clips.length === 4 && two.clips.every((c) => c.volume === 1));
+
+  const none = A.applyFinish(two, [], opt(), sizeOf);
+  check('何も選ばなければ、何も変わらない', JSON.stringify(none.sequence.clips) === JSON.stringify(two.clips) && !none.titled && none.cuts === 0);
+  const silent = A.applyFinish(two, [{ clipId: ids[0], keep: [], volume: null }], opt(), sizeOf);
+  check('声が 1 つも無い動画は、丸ごと消さない', silent.cuts === 0 && near(end(silent.sequence), 30));
+
+  const blur = A.applyFinish(put([['wide', 5], ['tall', 5]]), [], opt({ look: 'blur' }), sizeOf).sequence.clips.filter((c) => c.kind === 'video');
+  check('全体を映す: 横長だけに掛け、縦長はそのまま', blur.find((c) => c.mediaId === 'wide').fit === 'contain' && blur.find((c) => c.mediaId === 'wide').bgBlur.enabled && !blur.find((c) => c.mediaId === 'tall').bgBlur.enabled);
+
+  // 字幕があるところへ見出し・BGM が長いとき
+  const cap = F.textClip(t1.id, 2, 3, { content: 'こんにちは', role: 'caption' });
+  const bgm = { ...F.baseClip('audio', a2.id), mediaId: 'bgm', start: 0, duration: 200 };
+  const rich = { ...two, clips: [...two.clips, cap, bgm] };
+  const three = A.applyFinish(rich, plans, opt({ look: 'three', title: '大逆転' }), sizeOf);
+  const top = three.sequence.clips;
+  check('縦 3 段: 1 本にまとまる', top.filter((c) => c.kind === 'nest').length === 1 && top.find((c) => c.kind === 'nest').id === 'fin' && !top.some((c) => c.kind === 'video'));
+  const flat = flattenNests(three.sequence);
+  check('縦 3 段: かけらごとに 3 本の帯・見出しは中に', flat.clips.filter((c) => c.kind === 'video').length === 12 && flat.clips.filter((c) => c.kind === 'text' && c.text.content === '大逆転').length === 1);
+  check('字幕は上書きされずに残る', top.some((c) => c.id === cap.id && c.text.content === 'こんにちは' && c.duration === 3));
+  const music = top.find((c) => c.mediaId === 'bgm');
+  check('BGM は映像の終わりで切り、フェードアウトする', near(music.start + music.duration, 24) && music.fadeOut === 1 && three.trimmedMusic === 1 && music.volume === 1);
+  check('横長が混ざらないときに縦 3 段を頼んでも、壊さない', A.applyFinish(put([['tall', 5]]), [], opt({ look: 'three' }), sizeOf).look === 'cover');
+
+  // 字幕の相手: 詰めたかけら・まとめた中も、1 回で全部
+  const ct = A.captionTargets(three.sequence);
+  check('字幕の相手: まとめた中の声を全部（BGM は起こさない）', ct.length === 4 && ct.every((c) => c.mediaId !== 'bgm' && c.kind === 'audio'), String(ct.map((c) => c.mediaId)));
+  check('字幕の相手: 音だけの作品なら、音を起こす', A.captionTargets({ ...base, clips: [bgm] }).length === 1);
+  const groups = groupTranscribeTargets(ct.map((c) => ({ id: c.id, mediaId: c.mediaId, start: c.start, duration: c.duration, sourceIn: c.sourceIn, speed: 1 })));
+  const cues = mergeClipCues(groups, groups.map((g) => (g.mediaId === 'wide' ? [{ start: 9, end: 10, text: 'やった' }] : [{ start: 7, end: 8, text: '終わり' }])));
+  eqj('素材の 9 秒の言葉は、詰めたあとの 6 秒に出る', cues.map((c) => [Math.round(c.start * 100) / 100, c.text]), [[6, 'やった'], [21, '終わり']]);
+}
+
 // ---- わたし辞書 ----
 {
   const { learnCorrection, addEntry, applyDictionary, applyToCaptions, countHits } = await import('../src/model/dictionary.ts');
