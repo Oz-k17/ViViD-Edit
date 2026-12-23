@@ -10,6 +10,7 @@
  * これならタッチでも同じコードで動くため。
  */
 
+import { toLayout } from '../../engine/uiScale';
 import {
   createContext,
   useCallback,
@@ -226,7 +227,7 @@ export function DockProvider({ children }: { children: ReactNode }) {
       <SlotRegistryContext.Provider value={registerSlot}>
         {children}
         {state.dragging && state.pointer && (
-          <div className="dock-ghost" style={{ left: state.pointer.x, top: state.pointer.y }}>
+          <div className="dock-ghost" style={{ left: toLayout(state.pointer.x), top: toLayout(state.pointer.y) }}>
             {PANEL_LABELS[state.dragging]}
             {state.target?.joinPanel && <em>→ {PANEL_LABELS[state.target.joinPanel]} に重ねる</em>}
           </div>
@@ -365,7 +366,7 @@ export function DockSplitter({
     const origin = axis === 'x' ? event.clientX : event.clientY;
     const start = value;
     const move = (e: PointerEvent) => {
-      const delta = ((axis === 'x' ? e.clientX : e.clientY) - origin) * sign;
+      const delta = toLayout((axis === 'x' ? e.clientX : e.clientY) - origin) * sign;
       onChange(Math.round(Math.max(min, Math.min(max, start + delta))));
     };
     const up = () => {

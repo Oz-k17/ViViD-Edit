@@ -3,6 +3,8 @@
  * エディタの状態とは寿命が違う（ページを跨いで生き残る）ので、別ストアにして localStorage に置く。
  */
 
+import { applyUiScale, currentUiScale, wheelUiScale } from '../engine/uiScale';
+import { toast } from '../components/Toast';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { setLang, type Lang } from '../i18n';
 import { uid } from '../model/factory';
@@ -350,6 +352,8 @@ export interface Settings {
   threeBandLayout?: string;
   /** まとめて書き出すときに作るもの。 */
   batchVariants?: ('captions' | 'clean' | 'short' | 'note')[];
+  /** 画面の拡大率（engine/uiScale.ts）。無ければ 100%。 */
+  uiScale?: number;
 }
 
 /** 初回だけ画面幅で当たりをつける。以後はユーザーが選んだものを記憶する。 */
@@ -528,6 +532,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     save(TEMPLATES_KEY, templates);
   }, [templates]);
+
+  // 画面の拡大率。拡大率が変わったときだけ当てる（ほかの設定を変えても当て直さない）。
+  useEffect(() => {
+    applyUiScale(settings.uiScale ?? 1);
+  }, [settings.uiScale]);
+
+  // Ctrl/⌘+ホイール（Mac のトラックパッドのピンチも同じ形で届く）で画面の拡大率を変える。
+  // タイムラインの上では、タイムライン自身の拡大縮小が先に受けて止める（defaultPrevented）。
+  useEffect(() => {
+    let saveTimer: number | undefined;
+    const onWheel = (event: WheelEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.defaultPrevented) return;
+      event.preventDefault();
+      const now = currentUiScale();
+      const next = wheelUiScale(now, event.deltaY, event.deltaMode);
+      if (next === now) return;
+      applyUiScale(next);
+      toast(`画面の拡大率 ${Math.round(next * 100)}%（設定の「表示」で戻せます）`);
+      // 続けて回している間は覚えるのを待つ（毎回すべての設定を書き直さない）。
+      window.clearTimeout(saveTimer);
+      saveTimer = window.setTimeout(() => setSettings((prev) => ({ ...prev, uiScale: next })), 300);
+    };
+    window.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      window.removeEventListener('wheel', onWheel);
+      window.clearTimeout(saveTimer);
+    };
+  }, []);
 
   const [dictionary, setDictionary] = useState<DictEntry[]>(() => {
     try {

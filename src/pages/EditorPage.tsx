@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { cssViewport } from '../engine/uiScale';
+import { shownPanelSizes } from '../model/fit';
 import { Inspector } from '../components/editor/Inspector';
 import { ExportDialog } from '../components/editor/ExportDialog';
 import { MediaPanel, importFiles, removeBuiltInSoundEffects } from '../components/editor/MediaPanel';
@@ -18,6 +20,7 @@ import { ensureStrips } from '../engine/thumbstrip';
 import { textClip } from '../model/factory';
 import { placeClip, removeClips, splitAt, tracksOf } from '../model/ops';
 import {
+  PANEL_LIMITS,
   SHORTCUT_LABELS,
   shortcutFromEvent,
   shortcutLabel,
@@ -68,16 +71,23 @@ function Workspace({
   const hasLeft = panels.slots.left.length > 0;
   const hasRight = panels.slots.right.length > 0;
   const hasBottom = panels.slots.bottom.length > 0;
+  // 画面に出す幅・高さ。拡大率を上げても・窓を小さくしても、プレビューの場所が残るように上限を掛ける（保存した値は変えない）。
+  const viewport = useCssViewport();
+  const scale = settings.uiScale ?? 1;
+  const shown = shownPanelSizes(panels, viewport, { left: hasLeft, right: hasRight, bottom: hasBottom }, PANEL_LIMITS, scale);
+  // 境目を動かしたら、画面に出ている大きさから保存する値（拡大率 100% のときの値）へ戻して覚える。
+  const saveSize = (patch: Partial<Record<'leftWidth' | 'rightWidth' | 'dockHeight', number>>) =>
+    updatePanels(Object.fromEntries(Object.entries(patch).map(([key, v]) => [key, Math.round((v ?? 0) * scale)])));
 
   return (
     <>
       <main className="workspace">
-        <DockSlot slot="left" render={renderPanel} style={{ width: panels.leftWidth }} />
+        <DockSlot slot="left" render={renderPanel} style={{ width: shown.leftWidth }} />
         {hasLeft && (
           <DockSplitter
             axis="x"
-            value={panels.leftWidth}
-            onChange={(leftWidth) => updatePanels({ leftWidth })}
+            value={shown.leftWidth}
+            onChange={(leftWidth) => saveSize({ leftWidth })}
             label="左パネルの幅"
           />
         )}
@@ -88,25 +98,25 @@ function Workspace({
         {hasRight && (
           <DockSplitter
             axis="x"
-            value={panels.rightWidth}
+            value={shown.rightWidth}
             sign={-1}
-            onChange={(rightWidth) => updatePanels({ rightWidth })}
+            onChange={(rightWidth) => saveSize({ rightWidth })}
             label="右パネルの幅"
           />
         )}
-        <DockSlot slot="right" render={renderPanel} style={{ width: panels.rightWidth }} />
+        <DockSlot slot="right" render={renderPanel} style={{ width: shown.rightWidth }} />
       </main>
 
       {hasBottom && (
         <DockSplitter
           axis="y"
-          value={panels.dockHeight}
+          value={shown.dockHeight}
           sign={-1}
-          onChange={(dockHeight) => updatePanels({ dockHeight })}
+          onChange={(dockHeight) => saveSize({ dockHeight })}
           label="下段の高さ"
         />
       )}
-      <DockSlot slot="bottom" render={renderPanel} style={{ height: panels.dockHeight }} />
+      <DockSlot slot="bottom" render={renderPanel} style={{ height: shown.dockHeight }} />
     </>
   );
 }
@@ -347,4 +357,29 @@ export default function EditorPage() {
       {dropping && <div className="drop-overlay">ここにドロップして読み込み</div>}
     </div>
   );
+}
+
+/** 画面の広さ（CSS の px）。窓の大きさ・画面の拡大率が変わったら測り直す。 */
+function useCssViewport(): { width: number; height: number } {
+  const [size, setSize] = useState(cssViewport);
+  useEffect(() => {
+    let frame = 0;
+    const update = () => {
+      cancelAnimationFrame(frame);
+      // 拡大率を変えた直後は、次のコマで測る（当たったあとの広さを読む）。
+      frame = requestAnimationFrame(() => {
+        const next = cssViewport();
+        setSize((prev) => (Math.abs(prev.width - next.width) < 1 && Math.abs(prev.height - next.height) < 1 ? prev : next));
+      });
+    };
+    window.addEventListener('resize', update);
+    window.addEventListener('vivid-uiscale', update);
+    update();
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('resize', update);
+      window.removeEventListener('vivid-uiscale', update);
+    };
+  }, []);
+  return size;
 }

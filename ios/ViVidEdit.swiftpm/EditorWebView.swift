@@ -12,6 +12,9 @@ struct EditorWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let controller = WKUserContentController()
         controller.add(context.coordinator, name: Coordinator.bridgeName)
+        // 画面の拡大率（設定・Ctrl/⌘+ホイール）。CSS の zoom ではなく WKWebView の pageZoom で拡大すると、
+        // ブラウザの拡大と同じく CSS の 1px が大きくなり、指やポインタの位置がずれない（src/engine/uiScale.ts）。
+        controller.add(context.coordinator, name: Coordinator.zoomBridgeName)
 
         let config = WKWebViewConfiguration()
         config.userContentController = controller
@@ -45,10 +48,12 @@ struct EditorWebView: UIViewRepresentable {
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: Coordinator.bridgeName)
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: Coordinator.zoomBridgeName)
     }
 
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         static let bridgeName = "vividEdit"
+        static let zoomBridgeName = "vividPageZoom"
         static let missingBundleHTML = """
             <html><body style="background:#15161a;color:#e7e5df;font-family:-apple-system;padding:24px">
             <h3>エディタ本体が見つかりません</h3>
@@ -118,6 +123,13 @@ struct EditorWebView: UIViewRepresentable {
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == Coordinator.zoomBridgeName {
+                // 70%〜160%（Web 側の UI_SCALE_MIN / MAX と同じ）。pageZoom は iOS 14 から。
+                if let value = (message.body as? NSNumber)?.doubleValue {
+                    webView?.pageZoom = CGFloat(min(1.6, max(0.7, value)))
+                }
+                return
+            }
             guard let body = message.body as? [String: Any],
                   let type = body["type"] as? String else { return }
 

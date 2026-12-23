@@ -5608,3 +5608,30 @@ input[type='radio'] {
   color: #ff453a;
   border: 1px solid currentColor;
 }
+
+/* 上のバーが狭いとき（画面の拡大率を上げた・窓が細い）は、ページ移動の列だけを縮めて横にずらせるようにし、
+   右の「書き出し」などは必ず見えるようにする。 */
+.app:not(.mobile-layout) .topbar {
+  min-width: 0;
+}
+
+.app:not(.mobile-layout) .topbar .brand,
+.app:not(.mobile-layout) .topbar-actions {
+  flex: none;
+}
+
+.app:not(.mobile-layout) .topbar .site-nav {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.app:not(.mobile-layout) .topbar .site-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.topbar-actions button {
+  white-space: nowrap;
+}

@@ -1,3 +1,4 @@
+import { toLayout } from '../engine/uiScale';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 export type MenuItem =
@@ -10,15 +11,16 @@ export type MenuItem =
  */
 export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ left: x, top: y });
+  // 押した所（画面の px）を、中の長さに直してから置く（画面の拡大率を変えていてもずれないように）。
+  const [pos, setPos] = useState({ left: toLayout(x), top: toLayout(y) });
 
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box) return;
     const margin = 8;
     setPos({
-      left: Math.max(margin, Math.min(x, window.innerWidth - box.offsetWidth - margin)),
-      top: Math.max(margin, Math.min(y, window.innerHeight - box.offsetHeight - margin)),
+      left: Math.max(margin, Math.min(toLayout(x), toLayout(window.innerWidth) - box.offsetWidth - margin)),
+      top: Math.max(margin, Math.min(toLayout(y), toLayout(window.innerHeight) - box.offsetHeight - margin)),
     });
   }, [x, y, items.length]);
 

@@ -1,3 +1,4 @@
+import { toLayout } from '../../engine/uiScale';
 import { useEffect, useRef, useState } from 'react';
 import { player } from '../../engine/player';
 import { removeClips, splitAt } from '../../model/ops';
@@ -64,7 +65,7 @@ export function MobileEditor({
   const onGripMove = (event: React.PointerEvent) => {
     const state = grip.current;
     if (!state) return;
-    const delta = state.startY - event.clientY;
+    const delta = toLayout(state.startY - event.clientY);
     if (Math.abs(delta) > 4) state.moved = true;
     setHeight(clamp(state.startH + delta));
   };

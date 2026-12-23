@@ -1,3 +1,4 @@
+import { screenScale } from '../engine/uiScale';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -91,9 +92,14 @@ export function Hint({ title, alias, desc, keys, demo, children }: HintProps) {
     const gap = 10;
     const width = box.offsetWidth;
     const height = box.offsetHeight;
-    const left = Math.max(margin, Math.min(anchor.left + anchor.width / 2 - width / 2, window.innerWidth - width - margin));
-    const above = anchor.top - gap - height;
-    const top = above >= margin ? above : Math.min(anchor.bottom + gap, window.innerHeight - height - margin);
+    // 相手の位置は画面の px で測れるので、中の長さ（拡大前の px）に直してから置く（画面の拡大率を変えていてもずれない）。
+    const k = screenScale();
+    const a = { left: anchor.left / k, top: anchor.top / k, width: anchor.width / k, bottom: anchor.bottom / k };
+    const viewW = window.innerWidth / k;
+    const viewH = window.innerHeight / k;
+    const left = Math.max(margin, Math.min(a.left + a.width / 2 - width / 2, viewW - width - margin));
+    const above = a.top - gap - height;
+    const top = above >= margin ? above : Math.min(a.bottom + gap, viewH - height - margin);
     setPos({ left, top });
   }, [anchor]);
 

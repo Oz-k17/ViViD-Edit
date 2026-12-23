@@ -1,3 +1,4 @@
+import { UI_SCALE_STEPS } from '../engine/uiScale';
 import { useRef, useState } from 'react';
 import { Diagnostics } from '../components/Diagnostics';
 import { LayoutToggle } from '../components/LayoutToggle';
@@ -127,6 +128,13 @@ export default function SettingsPage() {
                 { value: 'en', label: 'English' },
               ]}
               onChange={(lang) => updateSettings({ lang })}
+            />
+          </Field>
+          <Field label="画面の拡大率" hint={`いま ${Math.round((settings.uiScale ?? 1) * 100)}%・Ctrl/⌘ + ホイールでも変えられます`}>
+            <Segmented
+              value={String(settings.uiScale ?? 1)}
+              options={UI_SCALE_STEPS.map((s) => ({ value: String(s), label: `${Math.round(s * 100)}%` }))}
+              onChange={(value) => updateSettings({ uiScale: Number(value) })}
             />
           </Field>
           <Toggle label="タイムラインでクリップの端に吸着する" checked={settings.snap} onChange={(snap) => updateSettings({ snap })} />

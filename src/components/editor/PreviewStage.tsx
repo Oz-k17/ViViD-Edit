@@ -1,3 +1,4 @@
+import { fitBox } from '../../model/fit';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { pinchScale } from '../../model/pinch';
 import { exporter } from '../../engine/exporter';
@@ -78,6 +79,19 @@ export function PreviewStage() {
   const [cropHand, setCropHand] = useState<'size' | 'move'>('size');
   const { settings } = useApp();
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // 絵を置く枠の大きさ。周りのパネル（素材・インスペクタ・タイムライン）の幅や高さを変えたら、絵もそれに合わせて大小する。
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [stageBox, setStageBox] = useState<{ width: number; height: number } | null>(null);
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      setStageBox((prev) => (prev && Math.abs(prev.width - width) < 0.5 && Math.abs(prev.height - height) < 0.5 ? prev : { width, height }));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   const boundsRef = useRef<Map<string, Rect>>(new Map());
   const dragRef = useRef<Drag>({ kind: 'none' });
   /** 画面に触れている指（画面の座標）。2 本になったらピンチにする。 */
@@ -98,6 +112,12 @@ export function PreviewStage() {
     () => previewSize(sequence, settings.previewQuality),
     [sequence.width, sequence.height, settings.previewQuality],
   );
+  /** 枠に縦横比を保って収まる大きさ（CSS の px）。枠を測る前は null（CSS の aspect-ratio に任せる）。 */
+  const fitted = useMemo(() => {
+    if (!stageBox) return null;
+    const box = fitBox(stageBox.width, stageBox.height, sequence.width / sequence.height);
+    return box.width > 0 ? box : null;
+  }, [stageBox, sequence.width, sequence.height]);
 
   useEffect(() => {
     player.update(flat);
@@ -546,6 +566,8 @@ export function PreviewStage() {
   ].filter((option, i, all) => all.findIndex((o) => sameRatio(o.value, option.value)) === i);
 
   const onWheel = (event: React.WheelEvent<HTMLCanvasElement>) => {
+    // Ctrl/⌘+ホイールは画面の拡大率（engine/uiScale.ts）。選んだクリップの大きさは変えない。
+    if (event.ctrlKey || event.metaKey) return;
     const id = selection[0];
     const clip = id ? sequence.clips.find((c) => c.id === id) : null;
     if (!clip) return;
@@ -558,12 +580,12 @@ export function PreviewStage() {
 
   return (
     <div className="preview">
-      <div className={`preview-stage${cropTarget ? ' cropping' : ''}`}>
+      <div ref={stageRef} className={`preview-stage${cropTarget ? ' cropping' : ''}`}>
         <canvas
           ref={canvasRef}
           width={size.width}
           height={size.height}
-          style={{ aspectRatio: `${sequence.width} / ${sequence.height}` }}
+          style={fitted ? { width: fitted.width, height: fitted.height } : { aspectRatio: `${sequence.width} / ${sequence.height}` }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={endDrag}

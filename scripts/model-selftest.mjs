@@ -541,6 +541,33 @@ eq('空文字', wrap('', 10), ['']);
   check('弱い候補: いちばん良い候補の半分未満', isWeakCandidate(0.4, 1) && !isWeakCandidate(0.5, 1) && !isWeakCandidate(0, 0));
 }
 
+// ---- プレビューの大きさ・画面の拡大率 ----
+{
+  const { fitBox } = await import('../src/model/fit.ts');
+  const eqj = (name, a, b) => check(name, JSON.stringify(a) === JSON.stringify(b), JSON.stringify(a));
+  eqj('横長（16:9）を細い枠へ: 幅いっぱいで、高さは比率どおり（押しつぶさない）', fitBox(316, 306, 16 / 9), { width: 316, height: 177 });
+  eqj('横長を広い枠へ: 高さいっぱい', fitBox(796, 306, 16 / 9), { width: 544, height: 306 });
+  eqj('縦長（9:16）: 高さいっぱい', fitBox(956, 560, 9 / 16), { width: 315, height: 560 });
+  eqj('縦長を細い枠へ: 幅いっぱい', fitBox(100, 560, 9 / 16), { width: 100, height: 177 });
+  eqj('枠が無ければ 0', fitBox(0, 300, 1), { width: 0, height: 0 });
+  const { shownPanelSizes } = await import('../src/model/fit.ts');
+  const lim = { railMin: 200, dockMin: 120 };
+  const saved = { leftWidth: 290, rightWidth: 330, dockHeight: 470 };
+  const all = { left: true, right: true, bottom: true };
+  eqj('100% の広い画面では、保存した大きさのまま', shownPanelSizes(saved, { width: 1440, height: 900 }, all, lim), saved);
+  eqj('150%（1440×900 の窓は 960×600 相当）: パネルが画面に占める大きさは変えない', shownPanelSizes(saved, { width: 960, height: 600 }, all, lim, 1.5), { leftWidth: 193, rightWidth: 220, dockHeight: 313 });
+  eqj('窓が低いと、プレビューの枠（高さ 200）が残るよう下段を低くする', shownPanelSizes(saved, { width: 1440, height: 600 }, all, lim), { leftWidth: 290, rightWidth: 330, dockHeight: 348 });
+  eqj('窓が細いと、プレビューの枠（幅 320）が残るよう左右を同じ割合で細くする', shownPanelSizes(saved, { width: 900, height: 900 }, all, lim), { leftWidth: 271, rightWidth: 309, dockHeight: 470 });
+  eqj('左右は最小幅より細くしない', shownPanelSizes(saved, { width: 500, height: 900 }, all, lim), { leftWidth: 200, rightWidth: 200, dockHeight: 470 });
+  eqj('出していないパネルは数えない', shownPanelSizes(saved, { width: 700, height: 900 }, { left: false, right: true, bottom: false }, lim), { leftWidth: 290, rightWidth: 330, dockHeight: 470 });
+  const U = await import('../src/engine/uiScale.ts');
+  check('拡大率は 70%〜160% に収める', U.clampUiScale(3) === 1.6 && U.clampUiScale(0.2) === 0.7 && U.clampUiScale(NaN) === 1);
+  check('マウスのホイール 1 刻みで 10%（手前に回すと大きく）', U.wheelUiScale(1, -100) === 1.1 && U.wheelUiScale(1, 100) === 0.9 && U.wheelUiScale(1, -3, 1) === 1.1);
+  const pinch = [...Array(10)].reduce((v) => U.wheelUiScale(v, -4), 1);
+  check('トラックパッドのピンチ（小さい値が続く）はなめらかに大きくなる', pinch > 1.3 && pinch < 1.6, String(pinch));
+  check('端では止まる', U.wheelUiScale(1.6, -100) === 1.6 && U.wheelUiScale(0.7, 100) === 0.7);
+}
+
 // ---- わたし辞書 ----
 {
   const { learnCorrection, addEntry, applyDictionary, applyToCaptions, countHits } = await import('../src/model/dictionary.ts');

@@ -1,3 +1,4 @@
+import { screenScale, toLayout } from '../../engine/uiScale';
 import { markersOf, removeMarker } from '../../model/markers';
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { formatTime, assetHasSound, mediaRegistry } from '../../engine/media';
@@ -161,7 +162,8 @@ function beginDrag(
   const startY = event.clientY;
   // ドラッグ中はクリップの位置の動き（詰める時のアニメーション）を止める。指から遅れて付いてくると掴みにくい。
   document.documentElement.classList.add('tl-dragging');
-  const move = (e: PointerEvent) => onMove(e.clientX - startX, e.clientY - startY, e);
+  // 動いた量は中の長さ（拡大前の px）で渡す。画面の拡大率を変えていても、クリップが指に付いてくるように。
+  const move = (e: PointerEvent) => onMove(toLayout(e.clientX - startX), toLayout(e.clientY - startY), e);
   const up = () => {
     document.documentElement.classList.remove('tl-dragging');
     window.removeEventListener('pointermove', move);
@@ -230,7 +232,7 @@ export function MultiTimeline({ pps, setPps, onPickTransition, compact = false }
     if (!box) return;
     const clampPps = (value: number) => Math.min(MAX_PPS, Math.max(MIN_PPS, value));
     const anchorAt = (clientX: number) => {
-      const x = clientX - box.getBoundingClientRect().left;
+      const x = toLayout(clientX - box.getBoundingClientRect().left);
       zoomAnchor.current = { time: (box.scrollLeft + x) / ppsNow.current, x };
     };
     const onWheel = (event: WheelEvent) => {
@@ -318,7 +320,7 @@ export function MultiTimeline({ pps, setPps, onPickTransition, compact = false }
   const timeFromClientX = (clientX: number) => {
     const lanes = lanesRef.current;
     if (!lanes) return 0;
-    return Math.max(0, (clientX - lanes.getBoundingClientRect().left) / pps);
+    return Math.max(0, toLayout(clientX - lanes.getBoundingClientRect().left) / pps);
   };
 
   const scrub = (clientX: number) => player.seek(timeFromClientX(clientX));
@@ -328,7 +330,7 @@ export function MultiTimeline({ pps, setPps, onPickTransition, compact = false }
     const lanes = lanesRef.current;
     if (!lanes) return;
     const rect = lanes.getBoundingClientRect();
-    const origin = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    const origin = { x: toLayout(event.clientX - rect.left), y: toLayout(event.clientY - rect.top) };
     // 途中の値を追いかけるので、state ではなく ref に持つ
     const box = { ...origin, w: 0, h: 0 };
     setMarquee(box);
@@ -352,7 +354,7 @@ export function MultiTimeline({ pps, setPps, onPickTransition, compact = false }
       () => {
         setMarquee(null);
         if (box.w < 4 && box.h < 4) {
-          scrub(rect.left + box.x);
+          scrub(rect.left + box.x * screenScale());
           return;
         }
         const from = box.x / pps;
@@ -951,7 +953,7 @@ function Lane({
       .filter((a): a is NonNullable<typeof a> => !!a && accepts(a.kind));
     if (assets.length === 0) return;
     const rect = event.currentTarget.getBoundingClientRect();
-    let start = Math.max(0, (event.clientX - rect.left) / pps);
+    let start = Math.max(0, toLayout(event.clientX - rect.left) / pps);
     if (settings.snap) {
       start = snapTime(start, snapCandidates(sequence, player.time, []), SNAP_PX / pps);
     }
