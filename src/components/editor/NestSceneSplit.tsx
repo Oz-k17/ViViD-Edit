@@ -5,7 +5,6 @@ import { AnalysisError, detectScenes } from '../../engine/analyze';
 import { nestSceneClips, nestSceneTimes, splitClipAtTimes } from '../../model/analysisEdits';
 import type { Clip } from '../../model/types';
 import { useEditor } from '../../store/editor';
-import { ButtonField } from '../ui';
 
 /**
  * まとめたクリップ（3 分割など）を、シーンの切り替わりで分割する。
@@ -54,13 +53,11 @@ export function NestSceneSplit({ clip }: { clip: Clip }) {
 
   return (
     <>
-      <ButtonField label="自動で分ける（試験的）" hint="押したあとは「戻す」で戻せます">
-        <SceneSplitHint>
-          <button type="button" className="wide" disabled={busy} onClick={() => void run()}>
-            {busy ? `場面の変わり目を探しています… ${Math.round(ratio * 100)}%` : <Dual plain="場面の変わり目で分割" alias="シーン分割" />}
-          </button>
-        </SceneSplitHint>
-      </ButtonField>
+      <SceneSplitHint>
+        <button type="button" className="wide" disabled={busy} onClick={() => void run()}>
+          {busy ? `場面の変わり目を探しています… ${Math.round(ratio * 100)}%` : <Dual plain="場面の変わり目で分割" alias="シーン分割" />}
+        </button>
+      </SceneSplitHint>
       {note && <p className="muted small">{note}</p>}
     </>
   );

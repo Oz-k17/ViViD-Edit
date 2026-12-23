@@ -80,8 +80,7 @@ export function NestHighlights({ clip }: { clip: Clip }) {
 
   return (
     <>
-      <hr />
-      <ButtonField label="見どころを探す" hint="この中の音から、盛り上がった所を探します">
+      <ButtonField label="候補の長さ">
         <div className="chip-row">
           {LENGTHS.map((l) => (
             <button key={l} type="button" className={l === length ? 'chip active' : 'chip'} onClick={() => setLength(l)}>
@@ -164,11 +163,6 @@ export function NestHighlights({ clip }: { clip: Clip }) {
             </>
           )}
         </div>
-      )}
-      {candidates && candidates.length > 0 && (
-        <p className="muted small">
-          「ここだけ残す」はこのまとめをその範囲だけにします。「後ろに足す」は写しをタイムラインの後ろに並べるので、何本でも作れます（どちらも「戻す」で戻せます）。
-        </p>
       )}
     </>
   );

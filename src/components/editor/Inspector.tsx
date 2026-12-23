@@ -648,18 +648,29 @@ function hasAutoTab(clip: Clip): boolean {
   return clip.kind === 'audio' && !!clip.mediaId && mediaRegistry.get(clip.mediaId)?.hasAudio !== false;
 }
 
+const TEMPO_HELP_CLIP = 'しゃべっていない所（音の無い間）を探して切り取り、前後を詰めます。つないだ音（映像）も一緒に詰まり、後ろのクリップも寄ります。BGM・字幕のトラックは動かさないので、3 分割や字幕より先に使うのがおすすめです。BGM やゲームの音が入った録画は「声だけを見る」を入れると、間が見つかりやすくなります。押したあとは「戻す」で戻せます。';
+const TEMPO_HELP_NEST = 'しゃべっていない所（音の無い間）を探して切り取り、前後を詰めます。まとめの中の映像（3 分割なら 3 本とも）・音・見出しを、同じ所でまとめて詰めます。まとめたクリップが短くなり、同じトラックの後ろのクリップも寄ります。BGM やゲームの音が入った録画は「声だけを見る」を入れると、間が見つかりやすくなります。押したあとは「戻す」で戻せます。';
+
 /** 「自動」タブ: 間を詰める（テンポ）・場面で分ける・顔の位置・表紙など、押すと自動で直す機能。 */
 function AutoTab({ clip }: { clip: Clip }) {
   const asset = mediaRegistry.get(clip.mediaId);
   const tempo = (clip.kind === 'video' || clip.kind === 'audio') && !!clip.mediaId && asset?.hasAudio !== false;
   return (
     <>
-      {tempo && <TempoSection key={clip.id} clip={clip} />}
+      {tempo && (
+        <InspectorSection id="auto.tempo" title="間を詰める（テンポ）" defaultOpen help={TEMPO_HELP_CLIP}>
+          <TempoSection key={clip.id} clip={clip} />
+        </InspectorSection>
+      )}
       {clip.kind === 'video' && (
-        <>
-          {tempo && <hr />}
+        <InspectorSection
+          id="auto.analysis"
+          title="分ける・切り出す（試験的）"
+          defaultOpen
+          help="場面の変わり目で分割・被写体を追って切り出す・表紙の候補を、映像から自動で作ります。押したあとは「戻す」で戻せます。"
+        >
           <AnalysisSection clip={clip} />
-        </>
+        </InspectorSection>
       )}
     </>
   );
@@ -2342,7 +2353,7 @@ function TempoSection({ clip }: { clip: Clip }) {
 
   return (
     <>
-      <ButtonField label="間を詰める（テンポ）" hint="しゃべりの間（音の無い所）を詰めます">
+      <div className="tempo-body">
         {done ? (
           <p className="muted small">{done}</p>
         ) : !ready ? (
@@ -2369,22 +2380,20 @@ function TempoSection({ clip }: { clip: Clip }) {
             />
             <p className="muted small">
               {plan?.noSpeechFound
-                ? '声が見つかりませんでした（音楽だけの所かもしれません）。「声だけを見る」を外すと、音の大きさで探します。'
+                ? '声が見つかりませんでした。「声だけを見る」を外すと、音の大きさで探します。'
                 : cuts.length === 0
                   ? 'この強さでは、詰める間はありません。'
                   : `${cuts.length} か所・${removed.toFixed(1)} 秒詰まります（${clip.duration.toFixed(1)} 秒 → ${(clip.duration - removed).toFixed(1)} 秒）`}
             </p>
             {!voiceOnly && removed < clip.duration * 0.03 && (
-              <p className="muted small tempo-voice-hint">
-                間がほとんど見つかりません。BGM やゲームの音が入っている録画なら、下の「声だけを見る」を入れると見つかりやすくなります。
-              </p>
+              <p className="muted small tempo-voice-hint">間がほとんど見つかりません。BGM が入った録画なら「声だけを見る」を。</p>
             )}
             <button type="button" className="wide primary" onClick={run} disabled={cuts.length === 0}>
               間を詰める
             </button>
           </>
         )}
-      </ButtonField>
+      </div>
       <Toggle
         label="声だけを見る（BGM・ゲームの音が入った録画）"
         checked={voiceOnly}
@@ -2397,13 +2406,6 @@ function TempoSection({ clip }: { clip: Clip }) {
       />
       {state === 'failed' && <p className="muted small">音を読めませんでした。</p>}
       {state === 'tooLong' && <p className="muted small">20 分より長いクリップは調べません。分割してからお試しください。</p>}
-      {!done && (
-        <p className="muted small">
-          {isNest
-            ? '中の映像（3 分割なら 3 本とも）・音・見出しを、同じ所でまとめて詰めます。まとめたクリップが短くなり、同じトラックの後ろのクリップも寄ります。'
-            : 'つないだ音（映像）も一緒に詰まり、後ろのクリップも寄ります。BGM・字幕のトラックは動かさないので、3 分割や字幕より先に使うのがおすすめです。'}
-        </p>
-      )}
     </>
   );
 }
@@ -2472,10 +2474,25 @@ function NestInspector({ clip, tab, setTab }: { clip: Clip; tab: TabKey; setTab:
       />
       {tab === 'auto' ? (
         <>
-          <TempoSection key={clip.id} clip={clip} />
-          <hr />
-          <NestSceneSplit key={`scene-${clip.id}`} clip={clip} />
-          <NestHighlights key={`hl-${clip.id}`} clip={clip} />
+          <InspectorSection id="auto.tempo" title="間を詰める（テンポ）" defaultOpen help={TEMPO_HELP_NEST}>
+            <TempoSection key={clip.id} clip={clip} />
+          </InspectorSection>
+          <InspectorSection
+            id="auto.scene"
+            title="場面で分ける（試験的）"
+            defaultOpen
+            help="中でいちばん大きく映っている映像（3 分割なら真ん中の本編）で、カメラや画面が切り替わる所を探し、まとめたクリップごと切ります。押したあとは「戻す」で戻せます。"
+          >
+            <NestSceneSplit key={`scene-${clip.id}`} clip={clip} />
+          </InspectorSection>
+          <InspectorSection
+            id="auto.highlights"
+            title="見どころを探す"
+            defaultOpen
+            help="この中の音から、盛り上がった所を探します。「ここだけ残す」はこのまとめをその範囲だけにし、「後ろに足す」は写しをタイムラインの後ろに並べます（何本でも作れます）。どちらも「戻す」で戻せます。"
+          >
+            <NestHighlights key={`hl-${clip.id}`} clip={clip} />
+          </InspectorSection>
         </>
       ) : (
         <>
@@ -2494,7 +2511,6 @@ function NestInspector({ clip, tab, setTab }: { clip: Clip; tab: TabKey; setTab:
       </button>
       {kit && <RelayoutField mode="nest" nestId={clip.id} />}
       {kit && <SaveKitButton kit={kit} />}
-      <p className="muted small">間を詰める・場面で分ける・見どころを探すは「自動」タブにあります。タイムラインでダブルクリックしても中に入れます。</p>
         </>
       )}
     </Panel>

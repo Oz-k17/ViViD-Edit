@@ -22,7 +22,6 @@ import { player } from '../../engine/player';
 import { applyReframeSegments, sourceToTimeline, splitAtSceneBoundaries } from '../../model/analysisEdits';
 import type { Clip } from '../../model/types';
 import { useEditor } from '../../store/editor';
-import { Field } from '../ui';
 
 type Job = 'scene' | 'reframe' | 'cover';
 
@@ -118,8 +117,7 @@ export function AnalysisSection({ clip }: { clip: Clip }) {
 
   return (
     <>
-      <Field label="自動で分ける・切り出す（試験的）" hint="押したあとは「戻す」で戻せます">
-        <div className="chip-row wrap">
+      <div className="chip-row wrap">
           <SceneSplitHint>
             <button type="button" className="chip" disabled={!!job} onClick={() => void splitScenes()}>
               <Dual plain="場面の変わり目で分割" alias="シーン分割" />
@@ -131,8 +129,7 @@ export function AnalysisSection({ clip }: { clip: Clip }) {
           <button type="button" className="chip" disabled={!!job} onClick={() => void pickCover()}>
             表紙の候補
           </button>
-        </div>
-      </Field>
+      </div>
 
       {job && (
         <p className="muted small">
