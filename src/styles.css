@@ -5664,3 +5664,77 @@ input[type='radio'] {
   margin-top: 3px;
   color: var(--accent);
 }
+
+/* ---------- 印の一覧・確かめリストの「確かめた」 ---------- */
+
+.marker-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  /* 印が何十もある作品で、下の欄まで遠くならないように */
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.marker-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.marker-jump {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  font-family: var(--font-mono);
+  font-size: var(--ios-caption);
+}
+
+.marker-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: #5ac8fa;
+}
+
+.marker-dot.kind-peak {
+  background: #ff9f0a;
+}
+
+.marker-dot.kind-check {
+  background: #ff453a;
+}
+
+.marker-list input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.marker-done,
+.marker-remove {
+  flex: none;
+  white-space: nowrap;
+  padding: 0 8px;
+  font-size: var(--ios-caption);
+}
+
+.check-items li.has-done {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.check-items li.has-done .check-item {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.check-done {
+  flex: none;
+  white-space: nowrap;
+}

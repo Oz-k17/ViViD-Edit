@@ -650,6 +650,26 @@ eq('空文字', wrap('', 10), ['']);
   eqj('素材の 9 秒の言葉は、詰めたあとの 6 秒に出る', cues.map((c) => [Math.round(c.start * 100) / 100, c.text]), [[6, 'やった'], [21, '終わり']]);
 }
 
+// ---- 確かめリスト: 「確かめて」の印 ----
+{
+  const { timelineChecks } = await import('../src/model/checks.ts');
+  const { addMarker, removeMarker, renameMarker } = await import('../src/model/markers.ts');
+  const { createSequence, baseClip } = await import('../src/model/factory.ts');
+  const { flattenNests, nestClips } = await import('../src/model/nest.ts');
+  const base = createSequence();
+  const v = base.tracks.filter((t) => t.kind === 'video');
+  let seq = { ...base, clips: [{ ...baseClip('video', v[0].id), id: 'x', mediaId: 'm', start: 0, duration: 20 }, { ...baseClip('video', v[1].id), id: 'y', mediaId: 'm', start: 0, duration: 20 }] };
+  seq = addMarker(seq, { id: 'c', time: 12, label: '山（弱め）', kind: 'check' });
+  seq = addMarker(seq, { id: 'p', time: 5, label: '山', kind: 'peak' });
+  seq = addMarker(seq, { id: 'n', time: 8, label: '自分の印' });
+  seq = addMarker(seq, { id: 'late', time: 25, label: '終わりの後ろ', kind: 'check' });
+  const marks = (s) => timelineChecks(s, () => null).filter((i) => i.kind === 'markerCheck');
+  check('「確かめて」の印だけを、直したほうがよい所に出す', marks(seq).length === 1 && marks(seq)[0].markerId === 'c' && marks(seq)[0].time === 12 && marks(seq)[0].level === 'warn' && marks(seq)[0].message.includes('山（弱め）'));
+  check('確かめたら（印を消したら）、リストからも消える', marks(removeMarker(seq, 'c')).length === 0);
+  check('1 本にまとめた作品でも、外の印が出る（書き出しの画面が見る形）', marks(flattenNests(nestClips(seq, ['x', 'y'], 'まとめ', 'n1').sequence)).length === 1);
+  check('印の名前を直しても、種類と時刻は変わらない', JSON.stringify(renameMarker(seq, 'c', '見た').markers.find((m) => m.id === 'c')) === JSON.stringify({ id: 'c', time: 12, label: '見た', kind: 'check' }));
+}
+
 // ---- わたし辞書 ----
 {
   const { learnCorrection, addEntry, applyDictionary, applyToCaptions, countHits } = await import('../src/model/dictionary.ts');

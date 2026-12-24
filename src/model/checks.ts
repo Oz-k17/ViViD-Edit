@@ -9,6 +9,7 @@
  */
 
 import { goldenBands } from './layout';
+import { markersOf } from './markers';
 import { sequenceDuration } from './ops';
 import type { Clip, Sequence } from './types';
 
@@ -28,7 +29,8 @@ export type CheckKind =
   | 'silence'
   | 'quietStart'
   | 'stillStart'
-  | 'clipping';
+  | 'clipping'
+  | 'markerCheck';
 
 export interface CheckItem {
   kind: CheckKind;
@@ -38,6 +40,8 @@ export interface CheckItem {
   time: number;
   /** 関わるクリップ（展開後の id。まとめたクリップの中身は `外の id/中の id`）。 */
   clipId?: string;
+  /** 関わる印（マーカー）。確かめたら、リストから片付けられる。 */
+  markerId?: string;
   message: string;
   /** どう直せばよいか。 */
   hint: string;
@@ -343,6 +347,19 @@ export function timelineChecks(sequence: Sequence, measure: MeasureText): CheckI
       time: VERTICAL_LIMIT_SECONDS,
       message: `${Math.floor(duration / 60)} 分 ${Math.round(duration % 60)} 秒あります。Shorts・Reels は 3 分までです`,
       hint: '3 分を超えた所から後ろを削るか、2 本に分けてください。「まとめて書き出す」の「3 分までに切った版」なら、元はそのままで 3 分版も作れます（TikTok はこのままで出せます）',
+    });
+  }
+
+  // 「確かめて」の印が残っている（おまかせ下書きの、弱めの候補など）。作品の終わりより後ろの印は、指す所がもう無いので数えない。
+  for (const marker of markersOf(sequence)) {
+    if (marker.kind !== 'check' || marker.time >= duration) continue;
+    items.push({
+      kind: 'markerCheck',
+      level: 'warn',
+      time: marker.time,
+      markerId: marker.id,
+      message: `「確かめて」の印が残っています: ${marker.label}`,
+      hint: '見て、よければ「確かめた」を押してください',
     });
   }
 

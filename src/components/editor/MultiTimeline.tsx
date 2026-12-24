@@ -1,5 +1,5 @@
 import { screenScale, toLayout } from '../../engine/uiScale';
-import { markersOf, removeMarker } from '../../model/markers';
+import { markersOf, removeMarker, renameMarker } from '../../model/markers';
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { formatTime, assetHasSound, mediaRegistry } from '../../engine/media';
 import { player } from '../../engine/player';
@@ -890,7 +890,7 @@ function MarkerRow({ pps }: { pps: number }) {
             aria-label="印の名前"
             onChange={(e) => {
               const label = e.target.value;
-              apply((seq) => ({ ...seq, markers: (seq.markers ?? []).map((x) => (x.id === open.id ? { ...x, label } : x)) }), `marker:${open.id}`);
+              apply((seq) => renameMarker(seq, open.id, label), `marker:${open.id}`);
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === 'Escape') setOpenId(null);
@@ -898,13 +898,13 @@ function MarkerRow({ pps }: { pps: number }) {
           />
           <button
             type="button"
-            className="danger"
+            className={open.kind === 'check' ? 'primary' : 'danger'}
             onClick={() => {
               apply((seq) => removeMarker(seq, open.id));
               setOpenId(null);
             }}
           >
-            消す
+            {open.kind === 'check' ? '確かめた' : '消す'}
           </button>
           <button type="button" className="ghost" aria-label="閉じる" onClick={() => setOpenId(null)}>
             <Icon name="xmark" size={12} />

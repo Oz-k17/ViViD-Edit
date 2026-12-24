@@ -74,6 +74,7 @@ import { TransitionHint, TransitionName } from './TransitionPicker';
 import { Hint } from '../Hint';
 import { EffectDemo, TextDemo, ThreeBandDemo, TimelineDemo } from '../demos';
 import { InspectorSection } from './InspectorSection';
+import { MarkerList } from './MarkerList';
 import { SHOW_CAPTIONS_EVENT, takeCaptionsWanted } from './AutoFinishDialog';
 import { captionTargets } from '../../model/autoFinish';
 
@@ -260,6 +261,7 @@ function SequenceInspector() {
         出力サイズ {sequence.width} × {sequence.height}
       </p>
       <SourceFpsHint />
+      <MarkerList />
       <EmptyHint>
         クリップを選ぶと、ここで音量・大きさ・エフェクトを調整できます。
         <br />

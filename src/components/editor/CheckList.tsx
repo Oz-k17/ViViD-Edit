@@ -4,6 +4,7 @@ import { formatTime } from '../../engine/media';
 import { renderAudioMix, sampleGrayFrames } from '../../engine/offline-export';
 import { player } from '../../engine/player';
 import { audioChecks, motionChecks, motionSampleTimes, timelineChecks, type CheckItem } from '../../model/checks';
+import { removeMarker } from '../../model/markers';
 import { sequenceDuration } from '../../model/ops';
 import type { Sequence } from '../../model/types';
 import { useEditor } from '../../store/editor';
@@ -16,7 +17,7 @@ const AUDIO_CHECK_LIMIT_SECONDS = 10 * 60;
  * `sequence` はまとめを展開したもの（書き出すものと同じ）。
  */
 export function CheckList({ sequence, onJump }: { sequence: Sequence; onJump: () => void }) {
-  const { nestPath, setSelection } = useEditor();
+  const { nestPath, setSelection, apply } = useEditor();
   const timeline = useMemo(() => timelineChecks(sequence, textMeasurer(sequence, player.renderSources())), [sequence]);
   const [audio, setAudio] = useState<CheckItem[] | null>(null);
   const [audioState, setAudioState] = useState<'idle' | 'running' | 'failed'>('idle');
@@ -72,7 +73,7 @@ export function CheckList({ sequence, onJump }: { sequence: Sequence; onJump: ()
           {items.length > 0 && (
             <ul className="check-items">
               {items.map((item, i) => (
-                <li key={`${item.kind}-${item.time}-${i}`}>
+                <li key={`${item.kind}-${item.markerId ?? item.time}-${i}`} className={item.markerId ? 'has-done' : undefined}>
                   <button type="button" className={`check-item ${item.level}`} onClick={() => jump(item)}>
                     <span className="check-time">{formatTime(item.time)}</span>
                     <span className="check-text">
@@ -80,6 +81,12 @@ export function CheckList({ sequence, onJump }: { sequence: Sequence; onJump: ()
                       <span className="check-hint">{item.hint}</span>
                     </span>
                   </button>
+                  {/* まとめたクリップの中にいるときは、外の印を触れない（apply は中の作品に効く）。 */}
+                  {item.markerId && nestPath.length === 0 && (
+                    <button type="button" className="check-done" onClick={() => apply((seq) => removeMarker(seq, item.markerId!))}>
+                      確かめた
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>

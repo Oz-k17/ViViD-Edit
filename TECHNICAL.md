@@ -404,6 +404,8 @@ whisper は声の無い所を渡されると、黙るのではなく**言葉を�
 
 - `Sequence.markers?: Marker[]`（`id`・`time` 秒・`label`・`kind`: `note` / `peak` / `check`）。古い保存ファイルには無いので、読む側は `?? []`。操作は `model/markers.ts`（`addMarker` は同じ所 0.05 秒以内には重ねない・`nearestMarker`・`removeMarker`）
 - **時刻に留まる**（Premiere のシーケンスマーカーと同じ考え方）。クリップの移動・リップル削除・抽出でも動かさない。動かすと、どの操作で一緒に動くかの決めごとが増え、思わぬ所へずれるため
+- **確かめリスト**: `kind: 'check'` の印は `timelineChecks` が `markerCheck`（直したほうがよい所）として出す。`markerId` を持たせ、「確かめた」で `removeMarker`。作品の終わりより後ろの印は指す所が無いので出さない。まとめたクリップの中にいるときは「確かめた」を出さない（`apply` は中の作品に効き、外の印を触れないため）
+- **一覧**: `MarkerList.tsx`（何も選んでいないときのインスペクタ。印があるときだけ）
 - 画面は `MultiTimeline.tsx` の `MarkerRow`（目盛りの上に重ねる。押すと `player.seek` と、名前・消すの小窓）。キーは `addMarker`（M）・`nextMarker`（Shift+M）・`prevMarker`（Alt+M）で、設定で割り当てを変えられる。名前の書き換えは `apply` の合流キー `marker:<id>` で 1 つの「戻す」にまとめる
 
 ### インスペクタのまとまり（開け閉め）

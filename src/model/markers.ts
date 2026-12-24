@@ -20,6 +20,11 @@ export function addMarker(sequence: Sequence, marker: Marker): Sequence {
   return { ...sequence, markers: [...list, { ...marker, time: Math.max(0, marker.time) }].sort((a, b) => a.time - b.time) };
 }
 
+/** 名前を付け替える。 */
+export function renameMarker(sequence: Sequence, id: string, label: string): Sequence {
+  return { ...sequence, markers: (sequence.markers ?? []).map((m) => (m.id === id ? { ...m, label } : m)) };
+}
+
 export function removeMarker(sequence: Sequence, id: string): Sequence {
   const list = sequence.markers ?? [];
   if (!list.some((m) => m.id === id)) return sequence;
