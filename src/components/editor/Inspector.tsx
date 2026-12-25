@@ -30,7 +30,7 @@ import {
   type ConcatPart,
 } from '../../model/transcript';
 import { WHISPER_MODELS, checkWhisper, toMono16k, transcribe, type WhisperDevice, type WhisperSupport } from '../../engine/transcribe';
-import { decodeAssetAudioRange, describeMediaSupport } from '../../engine/offline-export';
+import { decodeAssetAudioRange, measureAssetAudio, describeMediaSupport } from '../../engine/offline-export';
 import { CARD_ICON_LABELS, CARD_ICON_NAMES } from '../../engine/cardIcons';
 import { sortSpeakers } from '../../engine/speakerSort';
 import {
@@ -2334,10 +2334,18 @@ function TempoSection({ clip }: { clip: Clip }) {
         return;
       }
       if (!clip.mediaId) return;
-      const decoded = await decodeAssetAudioRange(clip.mediaId, range.from, range.to);
-      if (!decoded) throw new Error('decode');
-      const track = analyzeLoudness(decoded.buffer);
-      setMeasured({ key, track, offset: decoded.start, features: withVoice ? voiceFeatures(decoded.buffer, track) : null });
+      if (withVoice) {
+        // 声らしさは標本を行き来して調べるので、丸ごと展開する。
+        const decoded = await decodeAssetAudioRange(clip.mediaId, range.from, range.to);
+        if (!decoded) throw new Error('decode');
+        const track = analyzeLoudness(decoded.buffer);
+        setMeasured({ key, track, offset: decoded.start, features: voiceFeatures(decoded.buffer, track) });
+      } else {
+        // 音の大きさだけなら、少しずつ読みながら測る（丸ごと展開すると、20 分で 1GB を超える）。
+        const heard = await measureAssetAudio(clip.mediaId, range.from, range.to);
+        if (!heard) throw new Error('decode');
+        setMeasured({ key, track: heard.track, offset: heard.start, features: null });
+      }
       setState('idle');
     } catch {
       setState('failed');

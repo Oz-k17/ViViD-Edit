@@ -41,12 +41,13 @@ const sizeOf = (id: string | null) => {
 };
 
 /** したことを、1 行ずつの言葉で。 */
-function summaryOf(result: FinishResult, asked: { tempo: boolean; level: boolean }, measured: boolean): string[] {
+function summaryOf(result: FinishResult, asked: { tempo: boolean; level: boolean }, heard: boolean, measured: boolean): string[] {
   const lines: string[] = [];
-  if (asked.tempo) {
+  // 1 本も調べられなかったときは、「間はなかった」とは言わない（わけは下の知らせに出る）。
+  if (asked.tempo && heard) {
     lines.push(result.cuts > 0 ? `しゃべっていない間を ${result.cuts} か所、${result.removed.toFixed(1)} 秒詰めました` : '詰める間はありませんでした');
   }
-  if (asked.level) {
+  if (asked.level && heard) {
     if (!measured) lines.push('声の大きさは、測れる音が無かったのでそのままです');
     else lines.push(result.levelled > 0 ? '声の大きさを、ショート動画に合う大きさにそろえました' : '声の大きさは、もうそろっていました');
   }
@@ -82,7 +83,7 @@ export function AutoFinishDialog({ onClose, onExport }: { onClose: () => void; o
   const [look, setLook] = useState<FinishLook>(saved?.look ?? (kits ? 'three' : 'cover'));
   const [layoutValue, setLayoutValue] = useState(layouts.defaultValue);
   const [title, setTitle] = useState('');
-  const [busy, setBusy] = useState<{ done: number; total: number } | null>(null);
+  const [busy, setBusy] = useState<{ done: number; total: number; ratio: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ lines: string[]; notes: string[] } | null>(null);
   const [captionable, setCaptionable] = useState(false);
@@ -101,7 +102,7 @@ export function AutoFinishDialog({ onClose, onExport }: { onClose: () => void; o
   const run = async () => {
     cancelRef.current = false;
     setError(null);
-    setBusy({ done: 0, total: targets.length });
+    setBusy({ done: 0, total: targets.length, ratio: 0 });
     // 選べなかった項目（音が無い・字幕があって外した・横長でない）では、覚えている選び方を上書きしない。
     updateSettings({
       finish: {
@@ -111,7 +112,7 @@ export function AutoFinishDialog({ onClose, onExport }: { onClose: () => void; o
       },
     });
     try {
-      const measured = await measureFinish(sequence, { tempo: tempo && hasSound, level: level && hasSound }, (d, total) => setBusy({ done: d, total }), () => cancelRef.current);
+      const measured = await measureFinish(sequence, { tempo: tempo && hasSound, level: level && hasSound }, (d, total, ratio) => setBusy({ done: d, total, ratio }), () => cancelRef.current);
       if (!measured) return;
       const layout = layouts.resolve(layoutValue);
       if (shownLook === 'three') layouts.remember(layoutValue);
@@ -127,7 +128,7 @@ export function AutoFinishDialog({ onClose, onExport }: { onClose: () => void; o
       apply(() => result.sequence);
       setSelection([]);
       player.seek(0);
-      setDone({ lines: summaryOf(result, { tempo: tempo && hasSound, level: level && hasSound }, measured.plans.some((x) => x.volume !== null)), notes: measured.notes });
+      setDone({ lines: summaryOf(result, { tempo: tempo && hasSound, level: level && hasSound }, measured.plans.length > 0, measured.plans.some((x) => x.volume !== null)), notes: measured.notes });
     } catch (e) {
       setError(`仕上げられませんでした（${e instanceof Error ? e.message : String(e)}）。タイムラインは変えていません。`);
     } finally {
@@ -250,7 +251,7 @@ export function AutoFinishDialog({ onClose, onExport }: { onClose: () => void; o
             )}
             {error && <p className="error-note">{error}</p>}
             <button type="button" className="wide primary" disabled={!!busy || nothing} onClick={() => void run()}>
-              {busy ? (busy.total > 1 ? `音を調べています… ${Math.min(busy.done + 1, busy.total)} / ${busy.total} 本` : '音を調べています…') : '仕上げる'}
+              {busy ? `音を調べています… ${Math.round(((busy.done + busy.ratio) / Math.max(1, busy.total)) * 100)}%` : '仕上げる'}
             </button>
             <button type="button" className="wide ghost" onClick={close}>
               {busy ? '中止' : '自分で編集する'}

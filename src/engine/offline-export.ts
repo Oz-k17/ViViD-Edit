@@ -21,6 +21,7 @@ import {
   BlobSource,
   CanvasSink,
   CanvasSource,
+  AudioSampleSink,
   Input,
   Mp4OutputFormat,
   Output,
@@ -37,6 +38,8 @@ import {
   type WrappedCanvas,
 } from 'mediabunny';
 import { VIDEO_INPUT_FORMATS } from './formats';
+import type { LoudnessTrack } from '../analysis/audio/loudness';
+import { createAudioMeter, type AudioMeter, type LevelBlocks } from '../model/audioMeter';
 import { ZipWriter } from './zip';
 import { mediaRegistry } from './media';
 import { renderFrame, type RenderSources } from './renderer';
@@ -442,6 +445,76 @@ export async function decodeAssetAudioRange(
   const last = Math.min(whole.length, Math.ceil(to * rate));
   if (last <= first) return null;
   return { buffer: sliceAudio(whole, first, last - first), start: first / rate };
+}
+
+/**
+ * 素材の音を、使う範囲だけ**少しずつ読みながら**測る（`model/audioMeter.ts`）。標本は測ったらすぐ捨てる。
+ * 測るだけで音そのものが要らないところ（間を詰める・声の大きさ）は、`decodeAssetAudioRange` で丸ごと展開しないで、こちらを使う。
+ *
+ * 1 つずつ `close()` して返す（`AudioBuffer` にすると、手放す時期がブラウザ任せになり、iPad ではその前に溢れうる）。
+ * 途中で読めなくなったら、丸ごと読む方法（mp3・wav など）でやり直す。中止したら `null`。
+ */
+export async function measureAssetAudio(
+  mediaId: string,
+  from: number,
+  to: number,
+  options: { onProgress?: (ratio: number) => void; cancelled?: () => boolean } = {},
+): Promise<{ track: LoudnessTrack; blocks: LevelBlocks; start: number } | null> {
+  const asset = mediaRegistry.get(mediaId);
+  if (!asset) return null;
+  const begin = Math.max(0, from);
+  const cancelled = options.cancelled ?? (() => false);
+
+  let input: Input | null = null;
+  try {
+    const source = asset.src ? new UrlSource(asset.url) : new BlobSource((await assetBlob(mediaId)) as Blob);
+    input = new Input({ source, formats: VIDEO_INPUT_FORMATS });
+    const track = await input.getPrimaryAudioTrack();
+    if (track) {
+      let meter: AudioMeter | null = null;
+      let start = begin;
+      let planes: Float32Array[] = [];
+      let told = 0;
+      for await (const sample of new AudioSampleSink(track).samples(begin, to)) {
+        try {
+          if (cancelled()) return null;
+          const { numberOfFrames: frames, numberOfChannels: channels } = sample;
+          if (!meter) {
+            meter = createAudioMeter(sample.sampleRate, channels);
+            start = sample.timestamp;
+          }
+          if (planes.length !== channels || planes[0].length < frames) planes = Array.from({ length: channels }, () => new Float32Array(frames));
+          for (let c = 0; c < channels; c += 1) sample.copyTo(planes[c], { planeIndex: c, format: 'f32-planar', frameCount: frames });
+          meter.push(planes, frames);
+          const ratio = Math.min(1, (sample.timestamp - begin) / Math.max(0.001, to - begin));
+          if (ratio - told >= 0.01) {
+            told = ratio;
+            options.onProgress?.(ratio);
+          }
+        } finally {
+          sample.close();
+        }
+      }
+      if (meter) {
+        const { track: loudness, blocks } = meter.finish();
+        // 範囲が素材の外だと、最後の断片が 1 つだけ返ることがある（decodeAssetAudioRange と同じ見方）。
+        if (start >= to || start + loudness.duration <= begin) return null;
+        return { track: loudness, blocks, start };
+      }
+    }
+  } catch {
+    /* 映像コンテナではない、デコードに失敗した等。下の方法へ。 */
+  } finally {
+    input?.dispose();
+  }
+  if (cancelled()) return null;
+
+  const decoded = await decodeAssetAudioRange(mediaId, from, to);
+  if (!decoded || cancelled()) return null;
+  const { buffer } = decoded;
+  const meter = createAudioMeter(buffer.sampleRate, buffer.numberOfChannels);
+  meter.push(Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c)), buffer.length);
+  return { ...meter.finish(), start: decoded.start };
 }
 
 /** 音量の時間変化。折れ線（時刻は絶対秒）。 */

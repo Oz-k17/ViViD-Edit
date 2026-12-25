@@ -6,7 +6,7 @@
  * DOM を使わないので Node で検査できる（`scripts/model-selftest.mjs`）。
  */
 import type { AudioLike } from '../analysis/audio/loudness.ts';
-import { applyGain, measureLoudness, planLoudnessNormalization } from '../analysis/audio/lufs.ts';
+import { applyGain, measureLoudness, planLoudnessNormalization, type LoudnessMeasurement } from '../analysis/audio/lufs.ts';
 import { limitTruePeak } from '../analysis/audio/limiter.ts';
 
 export const FINISH_TARGET_LUFS = -14;
@@ -122,7 +122,11 @@ export function draftVolume(buffer: AudioLike, bufferStart: number, keep: { star
     channels.push(out);
   }
   const kept: AudioLike = { sampleRate: sr, numberOfChannels: buffer.numberOfChannels, length, getChannelData: (c) => channels[c] };
-  const measurement = measureLoudness(kept);
+  return volumeFor(measureLoudness(kept));
+}
+
+/** 測った結果から、クリップの音量に入れる倍率を決める（`draftVolume` と、流して測る「おまかせで仕上げる」で共通）。 */
+export function volumeFor(measurement: LoudnessMeasurement): DraftVolume {
   const plan = planLoudnessNormalization(measurement, { targetLufs: FINISH_TARGET_LUFS, truePeakCeilingDb: FINISH_CEILING_DB });
   if (plan.limitedBy === 'unmeasurable') return { volume: 1, beforeLufs: null, afterLufs: null, limitedBy: 'unmeasurable' };
   let volume = plan.gain;

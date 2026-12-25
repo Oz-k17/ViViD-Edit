@@ -670,6 +670,77 @@ eq('空文字', wrap('', 10), ['']);
   check('印の名前を直しても、種類と時刻は変わらない', JSON.stringify(renameMarker(seq, 'c', '見た').markers.find((m) => m.id === 'c')) === JSON.stringify({ id: 'c', time: 12, label: '見た', kind: 'check' }));
 }
 
+// ---- 音を流しながら測る（おまかせで仕上げる・間を詰める） ----
+{
+  const { createAudioMeter, loudnessOfSpans } = await import('../src/model/audioMeter.ts');
+  const { analyzeLoudness } = await import('../src/analysis/audio/loudness.ts');
+  const { measureLoudness } = await import('../src/analysis/audio/lufs.ts');
+  const { draftVolume, volumeFor } = await import('../src/model/audioFinish.ts');
+  const { tempoPlan } = await import('../src/engine/tempoPlan.ts');
+  // 声の代わり: 大きさの揺れる音と間。左右で違う音にする。端数の出る長さにする。
+  const make = (sr, seconds, seed = 1) => {
+    const n = Math.round(sr * seconds) + 137;
+    let r = seed;
+    const noise = () => { r = (r * 16807) % 2147483647; return r / 2147483647 - 0.5; };
+    const ch = [new Float32Array(n), new Float32Array(n)];
+    for (let i = 0; i < n; i += 1) {
+      const t = i / sr;
+      const on = t % 3.3 < 2.2 ? 1 : 0.02;
+      const e = on * (0.12 + 0.08 * Math.sin(2 * Math.PI * 0.7 * t));
+      ch[0][i] = e * Math.sin(2 * Math.PI * 220 * t) + 0.002 * noise();
+      ch[1][i] = 0.7 * e * Math.sin(2 * Math.PI * 1330 * t) + 0.002 * noise();
+    }
+    return { sampleRate: sr, numberOfChannels: 2, length: n, getChannelData: (c) => ch[c] };
+  };
+  const feed = (buf, sizes) => {
+    const m = createAudioMeter(buf.sampleRate, buf.numberOfChannels);
+    const planes = [new Float32Array(9000), new Float32Array(9000)];
+    for (let at = 0, k = 0; at < buf.length; k += 1) {
+      const len = Math.min(buf.length - at, sizes[k % sizes.length]);
+      // 渡す列は使い回す（中で抱えていたら、ここで壊れる）。
+      for (let c = 0; c < 2; c += 1) planes[c].fill(9).set(buf.getChannelData(c).subarray(at, at + len));
+      m.push(planes, len);
+      at += len;
+    }
+    return m.finish();
+  };
+  for (const sr of [48000, 44100]) {
+    const buf = make(sr, 21);
+    const whole = analyzeLoudness(buf);
+    const got = feed(buf, [960, 1024, 1, 4097, 313, 9000]);
+    const off = Math.max(...Array.from(whole.db, (v, i) => Math.abs(v - got.track.db[i])));
+    check(`流して測っても、20ms ごとの大きさは丸ごとと同じ（${sr}Hz）`, whole.db.length === got.track.db.length && off < 1e-4 && whole.hop === got.track.hop && whole.duration === got.track.duration, `${whole.db.length} ${got.track.db.length} ${off}`);
+    const a = measureLoudness(buf);
+    const b = loudnessOfSpans(got.blocks, null);
+    check(`流して測っても、ラウドネスと山は丸ごとと同じ（${sr}Hz）`, Math.abs(a.integratedLufs - b.integratedLufs) < 0.01 && Math.abs(a.truePeakDb - b.truePeakDb) < 0.01, `${a.integratedLufs} ${b.integratedLufs} / ${a.truePeakDb} ${b.truePeakDb}`);
+    const keep = tempoPlan(got.track, 0.5, null).keep;
+    check(`間は、丸ごと測ったときと同じ所に見つかる（${sr}Hz）`, keep.length > 4 && JSON.stringify(keep) === JSON.stringify(tempoPlan(whole, 0.5, null).keep));
+    const va = draftVolume(buf, 0, keep);
+    const vb = volumeFor(loudnessOfSpans(got.blocks, keep));
+    check(`残す所だけの音量も、切ってつないで測るのと 0.2 LU 以内（${sr}Hz）`, Math.abs(va.beforeLufs - vb.beforeLufs) < 0.2 && Math.abs(va.volume - vb.volume) <= 0.03, `${JSON.stringify(va)} ${JSON.stringify(vb)}`);
+  }
+  // ますをまたぐ山を落とさない: 0.1 秒の境目に、標本の間で高くなる山を置く
+  const sr = 48000;
+  const edge = new Float32Array(sr);
+  for (let i = -6; i < 6; i += 1) edge[4800 + i] = 0.9 * Math.sin(Math.PI / 4 + (Math.PI / 2) * i);
+  const buf = { sampleRate: sr, numberOfChannels: 1, length: sr, getChannelData: () => edge };
+  const m = createAudioMeter(sr, 1); m.push([edge], sr);
+  const peak = loudnessOfSpans(m.finish().blocks, null).truePeakDb;
+  check('0.1 秒の境目にまたがる山も数える', Math.abs(peak - measureLoudness(buf).truePeakDb) < 0.01 && peak > -1.5, String(peak));
+  // 残さない所にだけ大きな山があるとき: 音量は、控えめな側にしか外れない
+  const pop = new Float32Array(sr * 6);
+  for (let i = 0; i < pop.length; i += 1) pop[i] = 0.1 * Math.sin((2 * Math.PI * 440 * i) / sr);
+  for (let i = 0; i < 4800; i += 1) pop[i] = 0.95 * Math.sin((2 * Math.PI * 440 * i) / sr);
+  const popBuf = { sampleRate: sr, numberOfChannels: 1, length: pop.length, getChannelData: () => pop };
+  const pm = createAudioMeter(sr, 1); pm.push([pop], pop.length);
+  const rest = [{ start: 1, end: 6 }];
+  const exact = draftVolume(popBuf, 0, rest);
+  const quick = volumeFor(loudnessOfSpans(pm.finish().blocks, rest));
+  check('残さない所の大きな音に引きずられても、音量は上げすぎない側', quick.volume <= exact.volume + 0.01 && quick.volume > 1.5, `${quick.volume} ${exact.volume}`);
+  const empty = createAudioMeter(sr, 2); empty.push([new Float32Array(sr * 2), new Float32Array(sr * 2)], sr * 2);
+  check('無音は「測れない」', volumeFor(loudnessOfSpans(empty.finish().blocks, null)).limitedBy === 'unmeasurable');
+}
+
 // ---- わたし辞書 ----
 {
   const { learnCorrection, addEntry, applyDictionary, applyToCaptions, countHits } = await import('../src/model/dictionary.ts');
