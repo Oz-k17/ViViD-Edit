@@ -2772,6 +2772,74 @@ eq('空文字', wrap('', 10), ['']);
   check('声だけを見るときは speech で見る（声らしくない一定の音だけなら、何もしない）', voice.usedMode === 'speech' && voice.noSpeechFound && voice.removed === 0, `${voice.usedMode} ${voice.noSpeechFound} ${voice.removed}`);
 }
 
+{
+  // 文字起こしの音: 読みながら 16kHz・モノラルへ縮める（resample）
+  const R = await import('../src/model/resample.ts');
+  const tone = (rate, hz, sec, amp = 0.5) => Float32Array.from({ length: Math.round(rate * sec) }, (_, i) => amp * Math.sin((2 * Math.PI * hz * i) / rate));
+  const pass = (planes, rate, chunk) => {
+    const r = R.createMonoResampler(rate, 16000, 0.1); // わざと短い見込み（入れ物が伸びること）
+    const n = planes[0].length;
+    for (let i = 0; i < n; i += chunk) { const len = Math.min(chunk, n - i); r.push(planes.map((p) => p.subarray(i, i + len)), len); }
+    return r.finish();
+  };
+  const rms = (a, from = 0, to = a.length) => { let e = 0; for (let i = from; i < to; i++) e += a[i] * a[i]; return Math.sqrt(e / (to - from)); };
+  for (const rate of [48000, 44100, 32000]) {
+    const got = pass([tone(rate, 1000, 1)], rate, 1024);
+    const want = tone(16000, 1000, 1);
+    let worst = 0;
+    for (let i = 200; i < want.length - 200; i++) worst = Math.max(worst, Math.abs(got[i] - want[i]));
+    check(`${rate}Hz → 16kHz で、長さが合う`, got.length === 16000, `${got.length}`);
+    check(`${rate}Hz → 16kHz で、声の高さの音は時刻も大きさもそのまま`, worst < 0.002, `${worst}`);
+    const hiss = pass([tone(rate, 11000, 1)], rate, 1024);
+    check(`${rate}Hz → 16kHz で、表せない高い音は折り返さず消える（-60dB より下）`, rms(hiss, 200, 15800) < 0.3536 / 1000, `${rms(hiss, 200, 15800)}`);
+  }
+  const l = tone(48000, 300, 0.5); const r = tone(48000, 900, 0.5);
+  const whole = pass([l, r], 48000, l.length); const bits = pass([l, r], 48000, 617);
+  check('切れ目の位置で結果が変わらない', whole.length === bits.length && whole.every((v, i) => v === bits[i]));
+  check('同じレートなら、そのまま通す', pass([tone(16000, 440, 0.2)], 16000, 333).every((v, i) => v === tone(16000, 440, 0.2)[i]));
+  const mix = (n) => { const out = new Float32Array(1); R.downmix(Array.from({ length: n }, (_, i) => Float32Array.of(i + 1)), 1, out); return out[0]; };
+  check('ステレオは平均で混ぜる', Math.abs(mix(2) - 1.5) < 1e-6);
+  check('5.1 は中央を中心に、低音の専用は入れずに混ぜる', Math.abs(mix(6) - (Math.SQRT1_2 * 3 + 3 + 0.5 * 11)) < 1e-5);
+  check('音が 1 つも来なければ空', R.createMonoResampler(48000, 16000, 1).finish().length === 0);
+}
+
+{
+  // 話す人の振り分け: どの素材の、どこを読むか（speakerRows）
+  const SR = await import('../src/model/speakerRows.ts');
+  const F = await import('../src/model/factory.ts');
+  const { nestClips } = await import('../src/model/nest.ts');
+  const base = F.createSequence();
+  const [v] = base.tracks.filter((t) => t.kind === 'video'); const [a] = base.tracks.filter((t) => t.kind === 'audio'); const [t] = base.tracks.filter((x) => x.kind === 'text');
+  const mk = (id, trackId, kind, mediaId, start, duration, sourceIn = 0, speed = 1) => ({ ...F.baseClip(kind, trackId), id, mediaId, start, duration, sourceIn, speed });
+  const row = F.textClip(t.id, 12, 2, { content: 'あ' });
+  const flat = { ...base, clips: [mk('v', v.id, 'video', 'REC', 0, 30, 100, 2), mk('bgm', a.id, 'audio', 'BGM', 0, 60), row] };
+  const at = (seq, clip = row) => { const r = SR.speakerRows(seq, [clip]).get(clip.id); return r ? [r.mediaId, r.from, r.to].join() : 'なし'; };
+  check('行の時間を、素材の秒に直す（速さ込み）', at(flat) === 'REC,124,128', at(flat));
+  const nested = { ...nestClips(flat, ['v'], '縦 3 段', 'n').sequence };
+  check('まとめたクリップの中の声も見つける（BGM ではなく）', at(nested) === 'REC,124,128', at(nested));
+  const late = F.textClip(t.id, 40, 2, { content: 'い' });
+  check('動画の声が無い時間は、音だけのクリップを見る', at({ ...flat, clips: [...flat.clips, late] }, late) === 'BGM,40,42');
+  const none = F.textClip(t.id, 80, 2, { content: 'う' });
+  check('何も鳴っていない行は入らない', at({ ...flat, clips: [...flat.clips, none] }, none) === 'なし');
+
+  const span = (id, from, to) => ({ clipId: id, mediaId: 'REC', from, to });
+  const runs = SR.readingRuns([span('c', 3600, 3603), span('a', 0, 2), span('b', 10, 12), span('d', 3601, 3602)]);
+  check('近い行は続けて読み、離れた場面のあいだは飛ばす', runs.map((r) => r.map((x) => x.clipId).join('')).join('|') === 'ab|cd', JSON.stringify(runs));
+
+  // 100Hz の「録画」: 標本の値 = 番号
+  const collect = (rows, total, chunk, start = 0) => {
+    const got = new Map();
+    const c = SR.createRowCollector(rows, (r, samples) => got.set(r.clipId, samples && [samples[0], samples.length]));
+    for (let i = 0; i < total; i += chunk) { const n = Math.min(chunk, total - i); const p = Float32Array.from({ length: n }, (_, k) => start * 100 + i + k); c.push([p, p], n, 100, start + i / 100); }
+    c.finish();
+    return got;
+  };
+  const got = collect([span('a', 1, 2), span('b', 1.5, 3), span('end', 9.5, 12), span('out', 20, 21)], 1000, 7);
+  check('かけらの切れ目に関係なく、行の範囲だけを集める（重なる行も）', JSON.stringify([got.get('a'), got.get('b')]) === '[[100,100],[150,150]]', JSON.stringify([...got]));
+  check('素材の端にかかる行は、音のある所だけ', JSON.stringify(got.get('end')) === '[950,50]', JSON.stringify(got.get('end')));
+  check('素材の外の行は null（黙って抜けない）', got.has('out') && got.get('out') === null);
+}
+
 let failed = 0;
 for (const r of results) {
   if (!r.ok) failed += 1;

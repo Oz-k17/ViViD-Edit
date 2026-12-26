@@ -29,8 +29,8 @@ import {
   tidyCues,
   type ConcatPart,
 } from '../../model/transcript';
-import { WHISPER_MODELS, checkWhisper, toMono16k, transcribe, type WhisperDevice, type WhisperSupport } from '../../engine/transcribe';
-import { decodeAssetAudioRange, measureAssetAudio, describeMediaSupport } from '../../engine/offline-export';
+import { WHISPER_MODELS, checkWhisper, transcribe, type WhisperDevice, type WhisperSupport } from '../../engine/transcribe';
+import { SPEECH_RATE, decodeAssetAudioRange, describeMediaSupport, measureAssetAudio, readAssetSpeech } from '../../engine/offline-export';
 import { CARD_ICON_LABELS, CARD_ICON_NAMES } from '../../engine/cardIcons';
 import { sortSpeakers } from '../../engine/speakerSort';
 import {
@@ -471,25 +471,34 @@ function WhisperSection({
           speed: c.speed || 1,
         })),
       );
-      const RATE = 16000;
+      const RATE = SPEECH_RATE;
       const GAP = 2;
       const pieces: Array<{ samples: Float32Array; part: ConcatPart }> = [];
       let cursor = 0;
       for (let i = 0; i < groups.length; i += 1) {
         const group = groups[i];
         const name = mediaRegistry.get(group.mediaId)?.name ?? group.mediaId;
-        setNote(`音を取り出しています… ${i + 1} / ${groups.length}（${name}）`);
-        const decoded = await decodeAssetAudioRange(group.mediaId, group.from, group.to);
-        if (!decoded) {
+        const tell = (ratio: number) => setNote(`音を取り出しています… ${Math.round(((i + ratio) / groups.length) * 100)}%（${name}）`);
+        tell(0);
+        const speech = await readAssetSpeech(group.mediaId, group.from, group.to, tell);
+        if (!speech) {
           setNote(`「${name}」から音を取り出せませんでした。（${await describeMediaSupport(group.mediaId)}）`);
           return;
         }
-        const samples = await toMono16k(decoded.buffer);
-        pieces.push({ samples, part: { offset: cursor, length: samples.length / RATE, from: decoded.start } });
+        const { samples } = speech;
+        pieces.push({ samples, part: { offset: cursor, length: samples.length / RATE, from: speech.start } });
         cursor += samples.length / RATE + GAP;
       }
-      const audio = new Float32Array(Math.max(1, Math.ceil((cursor - GAP) * RATE)));
-      for (const piece of pieces) audio.set(piece.samples, Math.round(piece.part.offset * RATE));
+      // 1 かけらだけなら、写さずにそのまま渡す（長い録画では、写しだけで数十 MB になる）。
+      let audio: Float32Array;
+      if (pieces.length === 1) audio = pieces[0].samples;
+      else {
+        audio = new Float32Array(Math.max(1, Math.ceil((cursor - GAP) * RATE)));
+        for (const piece of pieces) {
+          audio.set(piece.samples, Math.round(piece.part.offset * RATE));
+          piece.samples = new Float32Array(0);
+        }
+      }
 
       const result = await transcribe(audio, {
         modelId,

@@ -88,6 +88,7 @@ export async function checkWhisper(): Promise<WhisperSupport> {
 
 /**
  * whisper が要る形（16kHz・モノラル）へ直す。
+ * 見どころを探すページ（peak/）が、20 分ずつ起こすのに使う。編集画面は、読みながら縮める `readAssetSpeech` を使う。
  * 元の音をそのまま渡すと、そもそも受け取ってもらえない。
  */
 export async function toMono16k(buffer: AudioBuffer): Promise<Float32Array> {

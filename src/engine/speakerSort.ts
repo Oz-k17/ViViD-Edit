@@ -9,8 +9,9 @@
  * こちらは「タイムラインのどこの音を渡すか」を受け持つ。
  */
 
-import { clipEnd, sourceTimeAt, type Clip, type Sequence } from '../model/types';
-import { decodeAssetAudio } from './offline-export';
+import type { Clip, Sequence } from '../model/types';
+import { createRowCollector, readingRuns, speakerRows, type SpeakerRow } from '../model/speakerRows';
+import { decodeAssetAudio, streamAssetAudio } from './offline-export';
 import { pickSpeaker, voicePrint, type Anchor, type Decision, type VoicePrint } from './voiceprint';
 
 /** 判定が済んだ 1 行ぶん。 */
@@ -20,19 +21,6 @@ export interface SpeakerResult {
   decision: Decision<string> | null;
   /** 音が取れなかった理由。 */
   reason?: string;
-}
-
-/**
- * その時刻に鳴っている素材のうち、いちばん下のトラックのもの。
- * 効果音や BGM ではなく本編の音を拾いたいので、映像に付いている音を先に見る。
- */
-function soundingAt(sequence: Sequence, from: number, to: number): Clip | null {
-  const candidates = sequence.clips.filter(
-    (c) => (c.kind === 'video' || c.kind === 'audio') && c.mediaId && !c.muted && c.start < to && clipEnd(c) > from,
-  );
-  if (candidates.length === 0) return null;
-  const video = candidates.filter((c) => c.kind === 'video');
-  return (video.length ? video : candidates)[0];
 }
 
 /** AudioBuffer の一部を、モノラルの列として取り出す。 */
@@ -49,31 +37,34 @@ function monoSlice(buffer: AudioBuffer, from: number, to: number): Float32Array 
   return out;
 }
 
+/** 読み始めを、最初の行よりどれだけ手前にするか（秒）。 */
+const LEAD_SECONDS = 0.1;
+
 /**
- * そのクリップの範囲に鳴っている音から、声の指紋を取る。
- * 音が無い／取れないときは null。
+ * 行ごとの声の指紋を、素材を前から 1 回読むだけで取る。
+ * 持つのは、いま読んでいる行の音だけ。以前は素材ごとに録画全体を展開して持っていたので、長い配信では溢れた。
+ * 返すのは、読めた行だけ（指紋が取れなければ null。読めなかった行は入らない）。
  */
-async function printFor(
-  sequence: Sequence,
-  clip: Clip,
-  cache: Map<string, AudioBuffer | null>,
-): Promise<{ print: VoicePrint | null; reason?: string }> {
-  const source = soundingAt(sequence, clip.start, clipEnd(clip));
-  if (!source || !source.mediaId) return { print: null, reason: 'この時間に鳴っている素材がありません' };
-
-  if (!cache.has(source.mediaId)) cache.set(source.mediaId, await decodeAssetAudio(source.mediaId));
-  const buffer = cache.get(source.mediaId) ?? null;
-  if (!buffer) return { print: null, reason: '素材から音を取り出せませんでした' };
-
-  // テロップの範囲と、鳴っている素材の範囲が重なっている所だけを見る。
-  const from = Math.max(clip.start, source.start);
-  const to = Math.min(clipEnd(clip), clipEnd(source));
-  const samples = monoSlice(buffer, sourceTimeAt(source, from), sourceTimeAt(source, to));
-  if (!samples) return { print: null, reason: '範囲が短すぎます' };
-
-  const print = voicePrint(samples, buffer.sampleRate);
-  if (!print) return { print: null, reason: '声が見つかりませんでした（間や効果音だけの区間）' };
-  return { print };
+async function readPrints(mediaId: string, rows: SpeakerRow[]): Promise<Map<string, VoicePrint | null>> {
+  const prints = new Map<string, VoicePrint | null>();
+  for (const run of readingRuns(rows)) {
+    const collector = createRowCollector(run, (row, samples, rate) => prints.set(row.clipId, samples ? voicePrint(samples, rate) : null));
+    // 途中から解くと、始めの数十ミリ秒は音が整わない（Opus・AAC）。少し手前から読む。
+    const end = await streamAssetAudio(mediaId, Math.max(0, run[0].from - LEAD_SECONDS), Math.max(...run.map((r) => r.to)), collector.push);
+    if (end === 'done') {
+      collector.finish();
+      continue;
+    }
+    // mp3・wav など。こちらは全部を読むしかない。
+    const buffer = await decodeAssetAudio(mediaId);
+    if (!buffer) return prints;
+    for (const row of rows) {
+      const samples = monoSlice(buffer, row.from, row.to);
+      prints.set(row.clipId, samples ? voicePrint(samples, buffer.sampleRate) : null);
+    }
+    return prints;
+  }
+  return prints;
 }
 
 export interface SortOptions {
@@ -93,14 +84,19 @@ export async function sortSpeakers(
   sequence: Sequence,
   options: SortOptions,
 ): Promise<{ results: SpeakerResult[]; anchorsUsed: string[]; missing: string[] }> {
-  const cache = new Map<string, AudioBuffer | null>();
+  const anchorClips = options.anchors.map((entry) => ({ entry, clip: sequence.clips.find((c) => c.id === entry.clipId) }));
+  const rows = speakerRows(sequence, [...anchorClips.flatMap((a) => a.clip ?? []), ...options.targets]);
+
+  const prints = new Map<string, VoicePrint | null>();
+  const byMedia = new Map<string, SpeakerRow[]>();
+  for (const row of rows.values()) byMedia.set(row.mediaId, [...(byMedia.get(row.mediaId) ?? []), row]);
+  for (const [mediaId, list] of byMedia) for (const [id, print] of await readPrints(mediaId, list)) prints.set(id, print);
+
   const anchors: Anchor<string>[] = [];
   const missing: string[] = [];
-
-  for (const entry of options.anchors) {
-    const clip = sequence.clips.find((c) => c.id === entry.clipId);
+  for (const { entry, clip } of anchorClips) {
     if (!clip) continue;
-    const { print } = await printFor(sequence, clip, cache);
+    const print = prints.get(clip.id);
     if (print) anchors.push({ id: entry.speaker, print });
     else missing.push(entry.speaker);
   }
@@ -108,8 +104,13 @@ export async function sortSpeakers(
   const results: SpeakerResult[] = [];
   if (anchors.length >= 2) {
     for (const clip of options.targets) {
-      const { print, reason } = await printFor(sequence, clip, cache);
-      results.push({ clipId: clip.id, decision: print ? pickSpeaker(print, anchors) : null, reason });
+      const print = prints.get(clip.id);
+      const reason = !rows.has(clip.id)
+        ? 'この時間に鳴っている声がありません'
+        : print === undefined
+          ? '素材から音を取り出せませんでした'
+          : '声が見つかりませんでした（間や効果音だけの区間）';
+      results.push(print ? { clipId: clip.id, decision: pickSpeaker(print, anchors) } : { clipId: clip.id, decision: null, reason });
     }
   }
 
