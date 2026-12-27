@@ -6,7 +6,8 @@ import { Brand, SiteNav } from '../components/SiteNav';
 import { Panel } from '../components/ui';
 import { player } from '../engine/player';
 import { textClip } from '../model/factory';
-import { placeClip, tracksOf } from '../model/ops';
+import { tracksOf } from '../model/ops';
+import { addTextClip } from '../model/textBulk';
 import { useApp, type Template } from '../store/app';
 import { useEditor } from '../store/editor';
 
@@ -43,7 +44,7 @@ export default function TemplatesPage() {
         const track = tracksOf(sequence, 'text')[0];
         if (!track) return;
         const clip = textClip(track.id, player.time, 3, template.text);
-        apply((seq) => placeClip(seq, clip));
+        apply((seq) => addTextClip(seq, clip));
         setSelection([clip.id]);
       }
     } else if (template.kind === 'layout') {

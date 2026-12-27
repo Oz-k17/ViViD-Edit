@@ -13,9 +13,10 @@ export const FONT_OPTIONS = [
 ];
 
 /** スタイルの使いどころ。画面では、この順のグループに分けて並べる。 */
-export type TextPresetGroup = 'caption' | 'title' | 'punch' | 'deco';
+export type TextPresetGroup = 'member' | 'caption' | 'title' | 'punch' | 'deco';
 
 export const TEXT_PRESET_GROUPS: { key: TextPresetGroup; label: string; hint: string }[] = [
+  { key: 'member', label: 'メンバー', hint: '話している人の色。誰のセリフかが色で分かる' },
   { key: 'caption', label: '字幕向け', hint: 'しゃべっている言葉を出す。小さめで読みやすい' },
   { key: 'title', label: '見出し向け', hint: '動画の題や話題。大きく出す' },
   { key: 'punch', label: '強調・ツッコミ', hint: '決めの一言や驚き。色と動きで目立たせる' },
@@ -36,10 +37,51 @@ const ROUNDED = FONT_OPTIONS[2].value;
 const MINCHO = FONT_OPTIONS[3].value;
 
 /**
+ * メンバーごとの字幕の色。人を足す・色を変えるときは、ここだけ直せばよい（key は保存に使うので変えない）。
+ * 文字の色のまわりに白、その外に黒の 2 重フチ。白い文字の人だけは、白フチだと輪郭が消えるので内と外を入れ替える。
+ */
+const MEMBERS: { key: string; name: string; color: string }[] = [
+  { key: 'genwaku', name: 'げんわく', color: '#ff9900' },
+  { key: 'saku', name: 'さく', color: '#5da9d4' },
+  { key: 'maryo', name: 'まりょ', color: '#9900ff' },
+  { key: 'rabi', name: 'らび', color: '#ff6f74' },
+  { key: 'ryo', name: 'りょう', color: '#6a7f9a' },
+  { key: 'rumi', name: 'るみ', color: '#ffffff' },
+  { key: 'rasta', name: 'ラスタ', color: '#8bedd2' },
+];
+
+function memberPreset({ key, name, color }: (typeof MEMBERS)[number]): TextPreset {
+  const white = color === '#ffffff';
+  return {
+    key: `member-${key}`,
+    label: name,
+    group: 'member',
+    text: {
+      ...DEFAULT_TEXT,
+      fontFamily: ROCKNROLL,
+      fontSize: 84,
+      weight: 400,
+      color,
+      strokeColor: white ? '#000000' : '#ffffff',
+      strokeWidth: 7,
+      strokeColor2: white ? '#ffffff' : '#000000',
+      strokeWidth2: 6,
+      shadow: 0,
+      shadowY: 0,
+      letterSpacing: 1,
+      maxWidth: 0.94,
+      animation: 'pop',
+      animationDuration: 0.2,
+    },
+  };
+}
+
+/**
  * ショート動画で使い回しの効くテロップスタイル。
  * 名前は、見たままを言う（「ざぶとん」のような業界の呼び名は、かっこで添える）。
  */
 export const TEXT_PRESETS: TextPreset[] = [
+  ...MEMBERS.map(memberPreset),
   // ---------------------------------------------------------------- 字幕向け
   {
     /**

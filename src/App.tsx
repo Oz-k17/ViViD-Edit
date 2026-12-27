@@ -10,6 +10,7 @@ import TextStylePage from './pages/TextStylePage';
 import { AppProvider } from './store/app';
 import { EditorProvider } from './store/editor';
 import { ToastHost } from './components/Toast';
+import { ProjectDrop } from './components/ProjectDrop';
 
 export default function App() {
   return (
@@ -29,6 +30,7 @@ export default function App() {
           }}
           fallback={() => <EditorPage />}
         />
+        <ProjectDrop />
         <ToastHost />
       </EditorProvider>
     </AppProvider>

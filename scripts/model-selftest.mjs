@@ -2259,6 +2259,9 @@ eq('空文字', wrap('', 10), ['']);
   check('スタイルの名前（保存用）は重ならない', new Set(keys).size === keys.length);
   check('前からあるスタイルは、同じ名前（保存用）で残っている', ['caption', 'headline', 'box', 'neon', 'mono', 'triple', 'tv', 'zabuton', 'solid', 'title', 'card', 'pop'].every((k) => keys.includes(k)));
   check('どのスタイルも、どれかのグループに入っている', TEXT_PRESETS.every((p) => TEXT_PRESET_GROUPS.some((g) => g.key === p.group)));
+  const members = TEXT_PRESETS.filter((p) => p.group === 'member');
+  check('メンバーのスタイルが 7 人分あり、色がかぶらない', members.length === 7 && new Set(members.map((p) => p.text.color)).size === 7);
+  check('メンバーのスタイルは、文字とすぐ外のフチが同じ色にならない', members.every((p) => p.text.color !== p.text.strokeColor && p.text.strokeColor !== p.text.strokeColor2));
   check('空のグループは無い', TEXT_PRESET_GROUPS.every((g) => TEXT_PRESETS.some((p) => p.group === g.key)));
 }
 
@@ -2838,6 +2841,43 @@ eq('空文字', wrap('', 10), ['']);
   check('かけらの切れ目に関係なく、行の範囲だけを集める（重なる行も）', JSON.stringify([got.get('a'), got.get('b')]) === '[[100,100],[150,150]]', JSON.stringify([...got]));
   check('素材の端にかかる行は、音のある所だけ', JSON.stringify(got.get('end')) === '[950,50]', JSON.stringify(got.get('end')));
   check('素材の外の行は null（黙って抜けない）', got.has('out') && got.get('out') === null);
+}
+
+// ---- テロップを消さずに足す・まとめて見た目を変える ----
+{
+  const F = await import('../src/model/factory.ts');
+  const { addTextClip, applyTextLook, CLEAR_LOOK } = await import('../src/model/textBulk.ts');
+  const base = F.createSequence();
+  const t1 = base.tracks.find((t) => t.kind === 'text');
+  const a = F.textClip(t1.id, 1, 3, { content: 'A', color: '#111111', speaker: '1' });
+  const seq = { ...base, clips: [a] };
+  const same = (s, clip) => JSON.stringify(s.clips.find((c) => c.id === clip.id)) === JSON.stringify(clip);
+
+  const over = F.textClip(t1.id, 2, 3, { content: 'B' });
+  const one = addTextClip(seq, over);
+  check('重なる所へテロップを足しても、前のテロップは 1 コマも減らない', same(one, a) && one.clips.length === 2);
+  const t2 = one.clips.find((c) => c.id === over.id).trackId;
+  check('埋まっていたら、段を足してそこへ置く', t2 !== t1.id && one.tracks.filter((t) => t.kind === 'text').length === 2 && one.tracks.some((t) => t.id === t2));
+  const free = addTextClip(seq, F.textClip(t1.id, 4, 3, { content: 'C' }));
+  check('空いていれば、今までどおり 1 つ目の段（ぴったり隣り合うのは重なりではない）', free.clips[1].trackId === t1.id && free.tracks.length === base.tracks.length);
+  const again = addTextClip(one, F.textClip(t1.id, 10, 3, { content: 'D' }));
+  check('足した段があっても、空いている前の段から使う', again.clips[2].trackId === t1.id);
+  const locked = addTextClip({ ...base, tracks: base.tracks.map((t) => (t.id === t1.id ? { ...t, locked: true } : t)) }, over);
+  check('鍵の付いた段には置かない', locked.clips[0].trackId !== t1.id);
+
+  const b = F.textClip(t1.id, 5, 2, { content: 'B', color: '#222222', fontSize: 50, speaker: '2', role: 'design' });
+  const c = F.textClip(t1.id, 8, 2, { content: 'C', color: '#333333' });
+  const three = { ...base, clips: [a, b, c] };
+  const color = applyTextLook(three, [a.id, b.id], { color: '#ff0000' });
+  check('変えた項目だけが、選んだ全部に当たる', color.clips[0].text.color === '#ff0000' && color.clips[1].text.color === '#ff0000' && color.clips[1].text.fontSize === 50);
+  check('選んでいない行は変わらない', color.clips[2] === c);
+  const style = applyTextLook(three, [a.id, b.id], { ...c.text });
+  check('スタイルを当てても、文字・種類・話す人は行ごとに残る', style.clips[1].text.content === 'B' && style.clips[1].text.role === 'design' && style.clips[1].text.speaker === '2' && style.clips[1].text.color === '#333333' && style.clips[1].text.fontSize === c.text.fontSize);
+  const gold = { ...base, clips: [{ ...a, text: { ...a.text, color2: '#ffaa00', shadowColor: '#000000' } }] };
+  const plain = applyTextLook(gold, [a.id], { ...CLEAR_LOOK, ...c.text }).clips[0].text;
+  check('スタイルを当て替えると、前のグラデーションや影の色が残らない', plain.color2 === undefined && plain.shadowColor === undefined && plain.color === '#333333');
+  const moved = applyTextLook(three, [a.id, b.id], {}, { x: 0, y: 0.28 });
+  check('位置もまとめてそろえられる（見た目はそのまま）', moved.clips[0].y === 0.28 && moved.clips[1].y === 0.28 && moved.clips[1].text.color === '#222222');
 }
 
 let failed = 0;

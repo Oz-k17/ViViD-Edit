@@ -20,7 +20,8 @@ import { player } from '../engine/player';
 import { mediaRegistry } from '../engine/media';
 import { ensureStrips } from '../engine/thumbstrip';
 import { textClip } from '../model/factory';
-import { placeClip, removeClips, splitAt, tracksOf } from '../model/ops';
+import { removeClips, splitAt, tracksOf } from '../model/ops';
+import { addTextClip } from '../model/textBulk';
 import {
   PANEL_LIMITS,
   SHORTCUT_LABELS,
@@ -32,6 +33,7 @@ import {
   type ShortcutAction,
 } from '../store/app';
 import { useEditor } from '../store/editor';
+import { isProjectFile, useOpenProject } from '../store/openProject';
 import { Icon } from '../components/Icon';
 import { Hint } from '../components/Hint';
 import { TimelineDemo } from '../components/demos';
@@ -241,7 +243,7 @@ export default function EditorPage() {
     const track = tracksOf(sequence, 'text')[0];
     if (!track) return;
     const clip = textClip(track.id, player.time, 3);
-    apply((seq) => placeClip(seq, clip));
+    apply((seq) => addTextClip(seq, clip));
     setSelection([clip.id]);
   };
 
@@ -317,10 +319,20 @@ export default function EditorPage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [settings.shortcuts, settings.uiMode, selection, sequence, apply, dispatch, timeline, setEditMode, insertMode, setInsertMode]);
 
+  const openProject = useOpenProject();
   const onDrop = async (event: React.DragEvent) => {
     event.preventDefault();
     setDropping(false);
-    if (event.dataTransfer.files.length) await importFiles(event.dataTransfer.files);
+    // ファイルの一覧は、待つ（await）と空になるので先に写しておく。
+    const files = [...event.dataTransfer.files];
+    const media = files.filter((f) => !isProjectFile(f));
+    if (media.length) await importFiles(media);
+    // プロジェクトファイルは素材として入れずに、開く。何個あっても開けるのは 1 つ。
+    const projectFile = files.find(isProjectFile);
+    if (!projectFile) return;
+    const result = await openProject(projectFile, { confirmReplace: true });
+    if (result.kind === 'warn') window.alert(result.text);
+    else toast(result.text);
   };
 
   return (
@@ -373,7 +385,7 @@ export default function EditorPage() {
           </div>
         </div>
       )}
-      {dropping && <div className="drop-overlay">ここにドロップして読み込み</div>}
+      {dropping && <div className="drop-overlay">ここにドロップして読み込み（動画・画像・音、プロジェクトファイル）</div>}
     </div>
   );
 }

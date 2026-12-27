@@ -77,6 +77,7 @@ import { InspectorSection } from './InspectorSection';
 import { MarkerList } from './MarkerList';
 import { SHOW_CAPTIONS_EVENT, takeCaptionsWanted } from './AutoFinishDialog';
 import { captionTargets } from '../../model/autoFinish';
+import { applyTextLook, CLEAR_LOOK } from '../../model/textBulk';
 
 type TabKey = 'props' | 'effects' | 'text' | 'emoji' | 'auto';
 
@@ -124,8 +125,13 @@ function InspectorBody() {
   if (clips.length === 0) return <SequenceInspector />;
 
   if (clips.length > 1) {
+    // 選んだ中のテロップ（時刻順）。2 つ以上あれば、見た目をまとめて変える欄を出す。
+    const texts = clips.filter((c) => c.kind === 'text' && c.text).sort((a, b) => a.start - b.start);
     return (
       <Panel title={`${clips.length} 個のクリップ`}>
+        {texts.length > 1 && (
+          <BulkText clips={texts} cursorRef={cursorRef} />
+        )}
         <EmptyHint>複数選択中です。まとめて移動・削除できます。</EmptyHint>
         <button
           type="button"
@@ -1626,15 +1632,71 @@ function matchingPreset(text: TextProps): string | null {
 
 const STYLE_GROUP_STORE = 'vivid.textStyleGroup';
 
-function TextTab({ clip, text, cursorRef }: { clip: Clip; text: TextProps; cursorRef: CursorRef }) {
-  const patch = useClipPatch(clip);
+/**
+ * 選んだテロップ全部の見た目を、まとめて変える。
+ * 欄はテロップ 1 つのときと同じもの（TextTab）を使う。出ている値は見本の行のもので、**動かした項目だけ**が全部に当たる。
+ */
+function BulkText({ clips, cursorRef }: { clips: Clip[]; cursorRef: CursorRef }) {
+  const { apply } = useEditor();
+  const [sampleId, setSampleId] = useState(clips[0].id);
+  const sample = clips.find((c) => c.id === sampleId) ?? clips[0];
+  const [done, setDone] = useState(false);
+  return (
+    <div className="bulk-text">
+      <p className="small">
+        <strong>選んだテロップ {clips.length} 個に、まとめて当てます。</strong>
+        <span className="muted"> 変えた項目だけが全部に当たり、文字の中身はそのままです。</span>
+      </p>
+      <Field label="見本にするテロップ">
+        <select
+          value={sample.id}
+          onChange={(e) => {
+            setSampleId(e.target.value);
+            setDone(false);
+          }}
+        >
+          {clips.map((c) => (
+            <option key={c.id} value={c.id}>
+              {formatTime(c.start)} {previewText(c.text!.content).replace(/\n/g, ' ').slice(0, 18)}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <button
+        type="button"
+        className="wide"
+        title="見本のテロップの、色・フチ・フォント・大きさ・動きなどを、選んだ全部に写します（文字と位置はそのまま）"
+        onClick={() => {
+          apply((seq) => applyTextLook(seq, clips.map((c) => c.id), { ...CLEAR_LOOK, ...sample.text! }));
+          setDone(true);
+        }}
+      >
+        <Icon name="layers" />見本と同じ見た目にそろえる
+      </button>
+      {done && <p className="muted small">そろえました（「元に戻す」1 回で戻せます）</p>}
+      <TextTab key={sample.id} clip={sample} text={sample.text!} cursorRef={cursorRef} bulkIds={clips.map((c) => c.id)} />
+    </div>
+  );
+}
+
+function TextTab({ clip, text, cursorRef, bulkIds }: { clip: Clip; text: TextProps; cursorRef: CursorRef; bulkIds?: string[] }) {
+  const { apply } = useEditor();
+  const patchOne = useClipPatch(clip);
+  /** まとめて変えるときは、選んだ全部へ。位置（x・y）も同じ。 */
+  const patch = (changes: Partial<Clip>, key?: string) =>
+    bulkIds
+      ? apply((seq) => applyTextLook(seq, bulkIds, {}, { x: changes.x, y: changes.y }), key ? `${key}:bulk:${bulkIds.join()}` : undefined)
+      : patchOne(changes, key);
   const learning = useCaptionLearning();
   const { addTemplate, templates } = useApp();
   const fontOptions = useFontOptions(text.fontFamily);
   const [savedStyle, setSavedStyle] = useState<string | null>(null);
   const myStyles = templates.filter((t) => t.kind === 'text');
   const easy = useEasy();
-  const set = (changes: Partial<TextProps>, key?: string) => patch({ text: { ...text, ...changes } }, key);
+  const set = (changes: Partial<TextProps>, key?: string) =>
+    bulkIds
+      ? apply((seq) => applyTextLook(seq, bulkIds, changes), key ? `${key}:bulk:${bulkIds.join()}` : undefined)
+      : patch({ text: { ...text, ...changes } }, key);
   const current = matchingPreset(text);
   const currentGroup = TEXT_PRESETS.find((p) => p.key === current)?.group;
   const [group, setGroupState] = useState<string>(() => {
@@ -1664,6 +1726,8 @@ function TextTab({ clip, text, cursorRef }: { clip: Clip; text: TextProps; curso
 
   return (
     <>
+      {!bulkIds && (
+        <>
       <textarea
         className="text-input"
         rows={3}
@@ -1680,6 +1744,8 @@ function TextTab({ clip, text, cursorRef }: { clip: Clip; text: TextProps; curso
         onKeyUp={trackCursor}
       />
       <LearnedNote learned={learning.learned} forget={learning.forget} />
+        </>
+      )}
 
       <InspectorSection
         id="text.style"
@@ -1711,7 +1777,7 @@ function TextTab({ clip, text, cursorRef }: { clip: Clip; text: TextProps; curso
           {shownGroup === 'mine'
             ? myStyles.map((t) =>
                 t.kind === 'text' ? (
-                  <button key={t.id} type="button" className="style-chip" onClick={() => set({ ...t.text, content: text.content })}>
+                  <button key={t.id} type="button" className="style-chip" onClick={() => set({ ...CLEAR_LOOK, ...t.text, content: text.content })}>
                     <StyleSwatch text={t.text} />
                     <span className="style-chip-label">{t.name}</span>
                   </button>
@@ -1728,7 +1794,7 @@ function TextTab({ clip, text, cursorRef }: { clip: Clip; text: TextProps; curso
                     type="button"
                     className={current === preset.key ? 'style-chip active' : 'style-chip'}
                     aria-pressed={current === preset.key}
-                    onClick={() => set({ ...preset.text, content: text.content })}
+                    onClick={() => set({ ...CLEAR_LOOK, ...preset.text, content: text.content })}
                   >
                     <StyleSwatch text={preset.text} />
                     <span className="style-chip-label">{preset.label}</span>
@@ -1912,6 +1978,8 @@ function TextTab({ clip, text, cursorRef }: { clip: Clip; text: TextProps; curso
         </Field>
       </InspectorSection>
 
+      {/* 種類と話す人は行ごとのものなので、まとめては変えない。 */}
+      {!bulkIds && (
       <InspectorSection
         id="text.role"
         title="字幕か飾りか・話す人"
@@ -1928,6 +1996,7 @@ function TextTab({ clip, text, cursorRef }: { clip: Clip; text: TextProps; curso
         <hr />
         <SpeakerSection text={text} set={set} />
       </InspectorSection>
+      )}
 
       <InspectorSection id="text.frame" title="台紙（コメントカード）" help="台紙の大きさは本文に合わせて決まります。幅は「折り返し幅」で変えます。" summary={frame ? 'あり' : 'なし'}>
         <CardFrameSection text={text} set={set} />

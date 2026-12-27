@@ -19,7 +19,8 @@ import {
 } from '../store/app';
 import type { Lang } from '../i18n';
 import { saveBlob } from '../engine/exporter';
-import { adoptProjectAssets, buildProjectFile, parseProjectFile, ProjectFileError } from '../engine/project-file';
+import { buildProjectFile } from '../engine/project-file';
+import { useOpenProject } from '../store/openProject';
 import { useEditor } from '../store/editor';
 
 const SLOT_LABELS: Record<PanelSlot, string> = { left: '左', right: '右', bottom: '下段' };
@@ -41,7 +42,8 @@ export default function SettingsPage() {
     personalBase,
   } = useApp();
   const [newName, setNewName] = useState('');
-  const { project, dispatch } = useEditor();
+  const { project } = useEditor();
+  const openFile = useOpenProject();
   const [recording, setRecording] = useState<ShortcutAction | null>(null);
   const projectInput = useRef<HTMLInputElement>(null);
   const [handoff, setHandoff] = useState<{ kind: 'ok' | 'warn'; text: string } | null>(null);
@@ -67,24 +69,8 @@ export default function SettingsPage() {
 
   /** もらったファイルを開く。いまの編集内容は置き換わる。 */
   const openProject = async (file: File) => {
-    try {
-      const parsed = parseProjectFile(await file.text());
-      const added = await adoptProjectAssets(parsed);
-      dispatch({ type: 'load', project: parsed.project });
-      setHandoff({
-        kind: parsed.localOnly.length > 0 ? 'warn' : 'ok',
-        text:
-          `「${parsed.project.name}」を開きました（素材 ${added} 個を追加）。` +
-          (parsed.localOnly.length > 0
-            ? ` 元の人の端末にしか無い素材（${parsed.localOnly.join('・')}）は入っていないので、その部分は空になります。`
-            : ''),
-      });
-    } catch (error) {
-      setHandoff({
-        kind: 'warn',
-        text: error instanceof ProjectFileError ? error.message : `開けませんでした: ${String(error)}`,
-      });
-    }
+    const result = await openFile(file);
+    setHandoff({ kind: result.kind === 'warn' ? 'warn' : 'ok', text: result.text });
   };
 
   /** キーを 1 つ押して割り当てを覚える。 */
@@ -195,6 +181,7 @@ export default function SettingsPage() {
             <strong>素材は「共有」から入れたものだけが一緒に運べます</strong>
             （相手にも同じ共有フォルダが見えている必要があります）。
             取り込んだ素材はその端末の中にしか無いので運べません。
+            もらったファイルは、画面へドラッグ＆ドロップしても開けます。
           </p>
           <input
             ref={projectInput}

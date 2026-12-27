@@ -5475,7 +5475,13 @@ input[type='radio'] {
 }
 
 /* テロップのスタイル: 種類を切り替えて、その種類の見本だけを並べる。 */
+/* 種類が増えて 1 行に入らないので、2 行に折り返す（はみ出すと、右端のつまみが押せない）。 */
+.style-group-tabs {
+  flex-wrap: wrap;
+}
+
 .style-group-tabs button {
+  flex: 1 1 30%;
   padding: 6px 4px;
   font-size: var(--ios-caption);
 }

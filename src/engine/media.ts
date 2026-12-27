@@ -868,6 +868,8 @@ class MediaRegistry {
   private async probeOne(id: string) {
     const asset = this.assets.get(id);
     if (!asset?.src || asset.proxy) return;
+    // ファイルの中に埋め込まれた素材（data:）は NAS に無いので、探しに行かない（中身が丸ごと URL になってしまう）。
+    if (asset.src.startsWith('data:')) return;
     const url = absoluteSrc(serverProxyPath(asset.src));
     try {
       const response = await fetch(url, { method: 'HEAD', cache: 'no-store' });
