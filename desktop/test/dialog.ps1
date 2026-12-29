@@ -11,6 +11,10 @@ public static class Win {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
+  public static void Click(IntPtr h, int x, int y) { SetForegroundWindow(h); System.Threading.Thread.Sleep(300); SetCursorPos(x, y); System.Threading.Thread.Sleep(150); mouse_event(2, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(80); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
   public static List<IntPtr> Of(uint pid) { var r = new List<IntPtr>(); EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h)) r.Add(h); return true; }, IntPtr.Zero); return r; }
   public static string Class(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
 }
@@ -31,8 +35,16 @@ for ($i = 0; $i -lt 40; $i++) {
     $b = $all | Where-Object { $_.Current.Name -eq $Button -and $_.Current.IsEnabled } | Select-Object -First 1
     if (-not $b) { continue }
     "出た: " + $seen
-    $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    exit 0
+    # 人と同じように、マウスで押す（自動操作の Invoke は、この知らせには効かない）。閉じたかまで見る。
+    $r = $b.Current.BoundingRectangle
+    for ($n = 0; $n -lt 3; $n++) {
+      [Win]::Click($h, [int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
+      Start-Sleep -Milliseconds 1200
+      if (-not ([Win]::Of($p.Id)).Contains($h)) { exit 0 }
+      if ($p.HasExited) { exit 0 }
+    }
+    "押しても閉じません"
+    exit 1
   }
 }
 "聞かれませんでした。いまの窓: " + (([Win]::Of($p.Id) | ForEach-Object { [Win]::Class($_) }) -join ", ") + " " + $seen

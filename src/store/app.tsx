@@ -10,7 +10,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { setLang, type Lang } from '../i18n';
 import { uid } from '../model/factory';
 import type { AspectKey, Sequence, TextProps } from '../model/types';
-import type { Kit } from '../model/kit';
+import type { Kit, KitBands } from '../model/kit';
 import { addEntry, countHits, type DictEntry } from '../model/dictionary';
 import { migrateStorageKey } from './storage';
 import {
@@ -355,6 +355,8 @@ export interface Settings {
   batchVariants?: ('captions' | 'clean' | 'short' | 'note')[];
   /** おまかせで仕上げるの、前の選び方。 */
   finish?: FinishChoices;
+  /** 切り抜きを自動編集の、前の選び方（切り取る位置・出ている人・締めの言葉）。 */
+  clipMaker?: { bands?: Partial<KitBands>; members?: string[]; outro?: string };
   /** 画面の拡大率（engine/uiScale.ts）。無ければ 100%。 */
   uiScale?: number;
 }

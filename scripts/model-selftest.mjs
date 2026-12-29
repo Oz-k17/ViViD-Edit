@@ -2896,6 +2896,73 @@ eq('空文字', wrap('', 10), ['']);
   check('いつ触ったか', [P.whenLabel(now - 1000, now), P.whenLabel(now - 5 * 60000, now), P.whenLabel(now - 3 * 3600000, now), P.whenLabel(new Date(2026, 11, 1, 9, 5).getTime(), now), P.whenLabel(new Date(2025, 0, 2, 9, 5).getTime(), now)].join('|') === 'さっき|5 分前|3 時間前|12/1 09:05|2025/1/2 09:05');
 }
 
+{
+  // 切り抜きを自動編集
+  const C = await import('../src/model/clipMaker.ts');
+  const A = await import('../src/model/clipAdvice.ts');
+  const F = await import('../src/model/factory.ts');
+  const { TEXT_PRESETS } = await import('../src/presets.ts');
+  const style = (k) => TEXT_PRESETS.find((p) => p.key === k).text;
+  const styles = { title: style('title'), card: style('card'), members: { a: style('member-maryo'), b: style('member-saku') }, plain: style('member-rumi') };
+  const near = (a, b, e = 0.011) => Math.abs(a - b) < e;
+  const L = (id, start, end, text, speaker = 'a', more = {}) => ({ id, start, end, text, speaker, use: true, punch: null, ...more });
+
+  const rows = [L('1', 100, 102, 'あ'), L('2', 103, 105, 'い', 'a', { use: false }), L('3', 106, 108, 'う', 'a', { use: false }), L('4', 110, 112, 'え')];
+  const k1 = C.keepForLines({ start: 98, end: 114 }, null, rows);
+  check('外した行は、間ごと映像から抜く（使う行の前後には余白）', k1.length === 2 && near(k1[0].start, 98) && near(k1[0].end, 102.25) && near(k1[1].start, 109.75) && near(k1[1].end, 114), JSON.stringify(k1));
+  const k2 = C.keepForLines({ start: 98, end: 114 }, [{ start: 99, end: 104 }, { start: 105, end: 113 }], rows);
+  check('詰めた間と、外した行の両方が抜ける', JSON.stringify(k2.map((r) => [r.start, r.end])) === '[[99,102.25],[109.75,113]]', JSON.stringify(k2));
+  check('全部外すと、何も残らない', C.keepForLines({ start: 98, end: 114 }, null, rows.map((r) => ({ ...r, use: false }))).length === 0);
+  check('ピークは -6dB まで。小さい録画は 200% で止める', near(C.volumeUnderPeak(2, 0), 0.5) && C.volumeUnderPeak(1.2, -20) === 1.2 && C.volumeUnderPeak(9, -60) === 2);
+
+  const recipe = {
+    media: { id: 'REC', width: 1920, height: 1080, hasAudio: true },
+    keep: [{ start: 100, end: 110 }, { start: 115, end: 125 }, { start: 300, end: 310 }],
+    lines: [L('1', 101, 103, 'ひとつめ'), L('2', 104, 106, 'だれ', null), L('3', 116, 118, 'いまのなに', 'b', { punch: 'scene' }), L('4', 301, 309, 'これはとても長いセリフなので、話す速さに合わせて、短く分けて順番に出します'), L('5', 302, 304, 'かぶせた声', 'b')],
+    title: '一行め\n二行めのツッコミ', comment: 'hello', outro: '来てね', volume: 0.5,
+    bands: { middle: { sx: 0.23, sy: 0.03, sw: 0.54, sh: 0.85 }, bottom: { sx: 0.78, sy: 0.6, sw: 0.22, sh: 0.21 } },
+  };
+  const made = C.buildClip(F.createSequence(), recipe, styles);
+  const cl = made.sequence.clips; const track = (n) => made.sequence.tracks.find((t) => t.name === n)?.id;
+  check('長さ = コメントの 3.5 秒 + 残した所', near(made.seconds, 33.5), String(made.seconds));
+  const vids = cl.filter((c) => c.kind === 'video'); const sound = cl.filter((c) => c.kind === 'audio');
+  check('3 か所 × 上・中・下 + 見せ場 1 枚', vids.length === 10, String(vids.length));
+  check('音は、つないだ 1 本ずつだけが鳴る', sound.length === 3 && vids.every((c) => c.muted) && sound.every((c) => c.volume === 0.5), JSON.stringify([sound.length, vids.filter((c) => !c.muted).length]));
+  check('冒頭は、本編の直前の映像から', near(Math.min(...sound.map((c) => c.sourceIn)), 96.5));
+  const zooms = vids.filter((c) => c.effects.some((e) => e.type === 'zoom'));
+  check('1 分以上飛ぶ所だけ、頭に軽いズーム（ゲームの段だけ）', zooms.length === 1 && near(zooms[0].start, 23.5), JSON.stringify(zooms.map((c) => c.start)));
+  const caps = cl.filter((c) => c.trackId === track('字幕')).sort((a, b) => a.start - b.start);
+  check('字幕の時刻が、並べ直したあとの秒になっている', near(caps[0].start, 4.5) && caps[0].text.content === 'ひとつめ', String(caps[0]?.start));
+  check('人の色が付く。分からない人はグレー', caps[0].text.color === '#9900ff' && caps[1].text.color === C.UNKNOWN_COLOR);
+  check('分からない行には、確かめての印', made.unknown === 1 && made.sequence.markers.length === 1 && made.sequence.markers[0].kind === 'check' && near(made.sequence.markers[0].time, caps[1].start));
+  const long = caps.filter((c) => c.start >= 24); check('長いセリフは、縮めずに分けて順に出す', long.length >= 2 && long.every((c, i) => i === 0 || c.start >= long[i - 1].start + long[i - 1].duration - 0.011) && long.map((c) => c.text.content.replace(/\n/g, '')).join('') === recipe.lines[3].text, JSON.stringify(long.map((c) => c.text.content)));
+  const over = cl.filter((c) => c.trackId === track('重なった声')); check('重なった別の人の声は、上に出す', over.length === 1 && over[0].text.content === 'かぶせた声' && over[0].y < 0 && caps[0].y > 0);
+  const shot = vids.find((c) => c.crop.dh === 1 && c.crop.dw === 1 && c.trackId === track('見せ場'));
+  check('見せ場は、顔の枠の中から縦長に切った全画面', shot && shot.crop.sx >= 0.78 && shot.crop.sx + shot.crop.sw <= 1.0001 && near((shot.crop.sw * 1920) / (shot.crop.sh * 1080), 9 / 16, 0.01) && near(shot.start, 14.5) && near(shot.sourceIn, 116), JSON.stringify(shot?.crop));
+  const titles = cl.filter((c) => c.trackId === track('見出し')); check('見出しは全体に出て、見せ場の間だけ隠れる', titles.length === 2 && titles[0].start === 0 && near(titles[1].start + titles[1].duration, 33.5) && near(titles[0].duration, 14.5));
+  const extra = cl.filter((c) => c.trackId === track('札と締め')).sort((a, b) => a.start - b.start); check('札は頭の 3.5 秒、締めは終わりの 5 秒', extra.length === 2 && extra[0].text.frame && near(extra[0].duration, 3.5) && near(extra[1].start, 28.5));
+  check('終わりにかかるものは、映像も音も文字も消えていく', cl.filter((c) => c.start + c.duration > 33.48).every((c) => c.fadeOut > 0) && cl.filter((c) => c.start + c.duration < 33).every((c) => !c.fadeOut));
+  check('同じ段で、クリップが重ならない', made.sequence.tracks.every((t) => { const r = cl.filter((c) => c.trackId === t.id).sort((a, b) => a.start - b.start); return r.every((c, i) => i === 0 || c.start >= r[i - 1].start + r[i - 1].duration - 0.011); }));
+  const plain = C.buildClip(F.createSequence(), { ...recipe, comment: '', outro: '', title: '', lines: [L('1', 101, 103, 'ひとり', null)] }, { ...styles, members: {} });
+  check('人を分けないときは、グレーにも印にもしない', plain.unknown === 0 && plain.sequence.markers.length === 0 && plain.sequence.clips.find((c) => c.kind === 'text').text.color === '#ffffff' && near(plain.seconds, 30));
+{
+    const cut = (t) => C.captionLines(t).replace(/\n/g, '|');
+    const got = ['あの宝箱、開けてもいいですか', '逃げて', 'だから言ったじゃん、逃げて逃げて', 'あ、開けちゃいました', '光ってる時がいちばん危ないんだって', '自動翻訳できるぐらいには'].map(cut);
+    check('字幕は、意味の切れ目で 2 行に分ける', got[0] === 'あの宝箱、|開けてもいいですか' && got[1] === '逃げて' && got[2] === 'だから言ったじゃん、|逃げて逃げて' && ['光ってる時が|いちばん危ないんだって', '光ってる時がいちばん|危ないんだって'].includes(got[4]), JSON.stringify(got));
+    check('良い切れ目が無ければ、言葉の途中で切らない', !/\|[んた]/.test(got[3]) && !/ぐ\|ら/.test(got[5]), JSON.stringify(got));
+    check('手で入れた改行は、そのまま', cut('ほら\n見てよこれすごいでしょう') === 'ほら|見てよこれすごいでしょう');
+  }
+  let threw = false; try { C.buildClip(F.createSequence(), { ...recipe, keep: [] }, styles); } catch { threw = true; } check('使う所が無ければ、組まない', threw);
+
+  check('見出しの気になる所', C.titleIssues('神回\nこれは十三文字をこえている長い行', []).length === 2 && C.titleIssues('仲間に足を見られて\nいまのなにこれ', [L('x', 0, 1, 'いまのなにこれ？')]).join() === '字幕で出るセリフと同じ' && C.titleIssues('僕どんな格好してんの？', []).length === 0, JSON.stringify([C.titleIssues('神回\nこれは十三文字をこえている長い行', [])]));
+
+  const adv = A.parseAdvice(JSON.stringify({ scenes: [{ from: 3, to: 2, why: '' }, { from: 0, to: 0, why: '' }, { from: 2, to: 99, why: '' }], titles: [{ type: '具体型', line1: 'あ', line2: 'い', reason: '' }], best: 7, punch: [1, 1, 50, 0] }), 5);
+  check('AI の返事: 逆さま・はみ出し・重なりを直す', JSON.stringify(adv.scenes.map((s) => [s.from, s.to])) === '[[0,0],[2,4]]' && adv.best === 0 && adv.punch.join() === '1,0', JSON.stringify(adv));
+  check('AI の返事どおりに、使う行が決まる', A.applyAdvice(recipe.lines, adv).map((l) => (l.use ? 1 : 0)).join('') === '10111');
+  let bad = false; try { A.parseAdvice('えーと', 5); } catch { bad = true; } check('AI の返事が読めなければ、そう言う', bad);
+  check('AI に渡すのは、番号・時刻・名前・言葉だけ', A.adviceContent(recipe.lines.slice(0, 2), () => 'まりょ') === '0 [1:41-1:43] まりょ: ひとつめ\n1 [1:44-1:46] だれ');
+}
+
 let failed = 0;
 for (const r of results) {
   if (!r.ok) failed += 1;

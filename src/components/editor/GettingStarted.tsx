@@ -6,6 +6,7 @@ import { adoptSourceFps, tracksOf } from '../../model/ops';
 import { clipEnd } from '../../model/types';
 import { useEditor } from '../../store/editor';
 import { Icon } from '../Icon';
+import { ClipMakerDialog } from './ClipMakerDialog';
 import { importFiles, useMediaAssets } from './MediaPanel';
 import type { MediaAsset } from '../../engine/media';
 import { latestBatch } from '../../model/latestBatch';
@@ -27,6 +28,7 @@ export function GettingStarted({ onPlaced }: { onPlaced: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [closed, setClosed] = useState(false);
+  const [making, setMaking] = useState(false);
   const assets = useMediaAssets();
 
   if (sequence.clips.length > 0 || closed) return null;
@@ -110,7 +112,12 @@ export function GettingStarted({ onPlaced }: { onPlaced: () => void }) {
           入れた動画を並べる（{batch.length === 1 ? batch[0].name : `${batch.length} 本`}）
         </button>
       )}
+      <button type="button" className="big" disabled={busy} onClick={() => setMaking(true)}>
+        <Icon name="scissors" />
+        配信の録画から、切り抜きを自動編集
+      </button>
       {error && <p className="error-note">{error}</p>}
+      {making && <ClipMakerDialog onClose={() => setMaking(false)} />}
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { LayoutToggle } from '../components/LayoutToggle';
 import { Brand, SiteNav } from '../components/SiteNav';
 import { Icon } from '../components/Icon';
 import { toast } from '../components/Toast';
+import { ClipMakerDialog } from '../components/editor/ClipMakerDialog';
 import { useMediaAssets } from '../components/editor/MediaPanel';
 import { formatTime } from '../engine/media';
 import { createProject } from '../model/factory';
@@ -23,6 +24,7 @@ export default function ProjectsPage() {
   const openFile = useOpenProject();
   const fileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const [making, setMaking] = useState(false);
   const [menu, setMenu] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
@@ -84,6 +86,10 @@ export default function ProjectsPage() {
           <button type="button" className="primary big" disabled={busy} onClick={() => void create()}>
             <Icon name="plus" />
             新しく作る
+          </button>
+          <button type="button" className="big" disabled={busy} onClick={() => setMaking(true)}>
+            <Icon name="scissors" />
+            切り抜きを自動編集
           </button>
           <button type="button" className="big" disabled={busy} onClick={() => fileRef.current?.click()}>
             ファイルから開く
@@ -198,6 +204,7 @@ export default function ProjectsPage() {
           })}
         </ul>
       </main>
+      {making && <ClipMakerDialog onClose={() => setMaking(false)} />}
     </div>
   );
 }

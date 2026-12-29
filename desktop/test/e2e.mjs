@@ -201,6 +201,29 @@ if (process.env.VIVID_SPEECH) {
   });
 }
 
+if (process.env.VIVID_SPEECH) {
+  await step('切り抜きを自動編集', async () => {
+    await page.getByRole('link', { name: 'プロジェクト' }).click();
+    await page.getByRole('button', { name: '切り抜きを自動編集' }).click();
+    const d = page.locator('.clip-maker');
+    await d.locator('select').first().selectOption({ index: 1 });
+    await d.locator('.clip-consent input').check();
+    await d.getByRole('button', { name: '次へ' }).click();
+    await d.locator('.clip-lines li').first().waitFor({ timeout: 420000 });
+    await d.getByRole('button', { name: 'るみ', exact: true }).click();
+    await d.getByLabel('見出し（2 行）').fill('宝箱を探すだけなのに\nなぜか全員ついてくる');
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: path.join(shots, 'clip-maker.png') });
+    const heard = await d.locator('.clip-lines li').count();
+    await d.getByRole('button', { name: /組み立てる/ }).click();
+    await d.waitFor({ state: 'detached', timeout: 20000 });
+    await page.waitForTimeout(2000);
+    await page.screenshot({ path: path.join(shots, 'clip-made.png') });
+    const labels = (await page.locator('.tl-clip').allInnerTexts()).join(' / ').replace(/\n/g, ' ');
+    ok('切り抜きを自動編集: 起こして、3 段・字幕・見出し・締めまで組む', heard > 0 && (await clipsOf(page)) >= 8 && /Twitch/.test(labels) && /宝箱を探す/.test(labels), `${heard} 行 / ${labels.slice(0, 300)}`);
+  });
+}
+
 // 移ろうとして止められたあとは playwright が待ち続けることがあるので、最後にやる。
 await step('別の窓', async () => {
   const [peak] = await Promise.all([app.context.waitForEvent('page', { timeout: 15000 }), page.evaluate(() => void window.open('./peak/index.html', '_blank', 'noopener'))]);
