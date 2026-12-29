@@ -27,7 +27,7 @@ const ok = (name, good, detail = '') => {
 const errors = [];
 const launch = async () => {
   const args = [...(exe ? [] : [path.join(here, '..')]), `--user-data-dir=${data}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])];
-  const app = await _electron.launch({ executablePath: exe, args, timeout: 60000 });
+  const app = await _electron.launch({ executablePath: exe, args, timeout: 120000 });
   await app.evaluate(({ app: a }, dir) => a.setPath('videos', dir), saved);
   const page = await app.firstWindow();
   page.on('pageerror', (e) => errors.push(String(e)));

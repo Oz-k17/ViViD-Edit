@@ -60,6 +60,23 @@ jobs:
         env:
           VIVID_SPEECH: '1'
 
+      - name: 落ちたとき、画面に何が出ているかを記録する
+        if: failure()
+        shell: pwsh
+        run: |
+          if (-not $env:VIVID_EXE) { exit 0 }
+          Get-Process | Where-Object { $_.ProcessName -like "ViViD*" } | Stop-Process -Force
+          $p = Start-Process -PassThru -FilePath $env:VIVID_EXE -ArgumentList "--enable-logging=file","--log-file=$pwd\out\app.log","--user-data-dir=$env:TEMP\vivid-look" -RedirectStandardError out/err.txt -RedirectStandardOutput out/out.txt
+          Start-Sleep 25
+          "動いている数: " + (Get-Process | Where-Object { $_.ProcessName -like "ViViD*" }).Count + " / 終わったか: " + $p.HasExited + " " + $p.ExitCode
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          $all = [System.Windows.Automation.Condition]::TrueCondition
+          foreach ($w in [System.Windows.Automation.AutomationElement]::RootElement.FindAll("Children", $all)) {
+            "窓: " + $w.Current.Name + " (" + $w.Current.ClassName + ")"
+            if ($w.Current.ClassName -eq "#32770") { foreach ($c in $w.FindAll("Descendants", $all)) { "   " + $c.Current.Name } }
+          }
+          foreach ($f in "out/err.txt", "out/out.txt", "out/app.log") { "--- $f"; if (Test-Path $f) { Get-Content $f -Tail 60 } }
+
       - name: 確かめたときの画面を残す
         if: always()
         uses: actions/upload-artifact@v4

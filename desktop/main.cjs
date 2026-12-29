@@ -141,14 +141,18 @@ app.on('web-contents-created', (_event, contents) => {
   });
   contents.on('render-process-gone', (_e, details) => {
     if (details.reason === 'clean-exit') return;
-    const choice = dialog.showMessageBoxSync({
+    console.error(`render-process-gone: ${details.reason} ${details.exitCode}`);
+    // 答えを待つ間も、ほかの窓や保存は止めない（Sync のほうを使うと、全部が固まる）。
+    const asked = dialog.showMessageBox({
       type: 'error',
       message: '画面が止まりました',
       detail: `編集の内容は自動で控えてあります。開き直してください。（${details.reason}）`,
       buttons: ['開き直す', '終了'],
     });
-    if (choice === 0) contents.reload();
-    else app.quit();
+    void asked.then(({ response }) => {
+      if (response !== 0) app.quit();
+      else if (!contents.isDestroyed()) contents.reload();
+    });
   });
 });
 
