@@ -10,7 +10,7 @@ async function collect(): Promise<string[]> {
   const lines: string[] = [];
 
   lines.push(`組み立て: ${typeof __BUILD_STAMP__ === 'string' ? __BUILD_STAMP__ : '不明'}`);
-  lines.push(`開き方: ${isNativeHost() ? 'iOS アプリ版（WKWebView）' : 'ブラウザ'} / ${location.protocol}`);
+  lines.push(`開き方: ${isNativeHost() ? 'iOS アプリ版（WKWebView）' : location.protocol === 'vivid:' ? 'Windows のソフト版' : 'ブラウザ'} / ${location.protocol}`);
   lines.push(`端末: ${navigator.userAgent}`);
   const nav = navigator as Navigator & { deviceMemory?: number };
   lines.push(

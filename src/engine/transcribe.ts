@@ -14,6 +14,8 @@ import { condense, highpass, normalize, restoreTime, voiceSpans } from './speech
 
 /** whisper 一式を置く場所（index.html から見た相対）。 */
 export const WHISPER_DIR = 'whisper/';
+/** onnxruntime の wasm を置く場所（`whisper/` からの相対）。 */
+export const WASM_DIR = 'ort/';
 
 /**
  * transformers.js の版と、既定の取り寄せ先。
@@ -46,6 +48,8 @@ export interface WhisperSupport {
   webgpu: boolean;
   /** transformers.js も手元に置いてあるか。無ければ CDN から取る。 */
   localLibrary: boolean;
+  /** onnxruntime の wasm も手元に置いてあるか（ソフト版は入っている）。無ければ CDN から取る。 */
+  localWasm: boolean;
   /** 使えないときの理由。 */
   reason: string | null;
 }
@@ -72,7 +76,7 @@ function baseUrl(): string {
 
 export async function checkWhisper(): Promise<WhisperSupport> {
   const webgpu = 'gpu' in navigator;
-  const no = (reason: string): WhisperSupport => ({ installed: false, webgpu, localLibrary: false, reason });
+  const no = (reason: string): WhisperSupport => ({ installed: false, webgpu, localLibrary: false, localWasm: false, reason });
   if (location.protocol === 'file:') {
     return no('ファイルから直接開いているときは使えません（NAS かサーバー越しに開いてください）');
   }
@@ -82,6 +86,7 @@ export async function checkWhisper(): Promise<WhisperSupport> {
     installed: true,
     webgpu,
     localLibrary: await exists(new URL('transformers.min.js', base).href),
+    localWasm: await exists(new URL(`${WASM_DIR}ort-wasm-simd-threaded.asyncify.wasm`, base).href),
     reason: null,
   };
 }

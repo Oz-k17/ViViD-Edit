@@ -27,7 +27,7 @@ import {
 import type { LevelScan } from '../../src/engine/levelScan';
 import { PEAK_HANDOFF_KEY, makePeakList, peakListFilename } from '../../src/model/peakList';
 import { parseTranscript } from '../../src/model/transcript';
-import { WHISPER_MODELS, checkWhisper, setWhisperDir, toMono16k, transcribe, type WhisperSupport } from '../../src/engine/transcribe';
+import { WASM_DIR, WHISPER_MODELS, checkWhisper, setWhisperDir, toMono16k, transcribe, type WhisperSupport } from '../../src/engine/transcribe';
 import { ScanCancelled, decodeFileRange, durationOf, scanFile } from './scan';
 
 // 文字起こしの部品は ViViD Edit と同じ置き場（このページの 1 つ上の whisper/）にある。
@@ -208,6 +208,7 @@ export function App() {
           device: whisper.webgpu ? 'webgpu' : 'wasm',
           beams: 1,
           localLibrary: whisper.localLibrary,
+          localWasm: whisper.localWasm ? WASM_DIR : null,
         });
         for (const cue of result.cues) collected.push({ start: cue.start + decoded.start, end: cue.end + decoded.start, text: cue.text });
         // 区切りごとに信号へ足す（全部終わるのを待たずに、候補が良くなっていく）。

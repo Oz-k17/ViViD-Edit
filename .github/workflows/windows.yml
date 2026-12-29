@@ -1,0 +1,87 @@
+# Windows のソフト版（試作）を組み立てて、本物の Windows で動かして確かめ、「windows-preview」リリースに置き直す。
+#
+# 中身はリポジトリに入っている組み立て済みの docs/。確認が 1 つでも落ちたら、置き直さない（前の版が残る）。
+# いつもの配布（latest リリース）には触らない。
+name: Windows のソフト版（試作）を作る
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - 'docs/**'
+      - '.github/workflows/windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-windows
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: 部品をそろえる
+        run: npm ci --no-audit --no-fund
+
+      - name: 組み立てる
+        run: npm run web && npm run dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: 入れてみる（インストーラを、聞かずに進む設定で動かす）
+        shell: pwsh
+        run: |
+          Start-Process -Wait -FilePath "out/ViViD-Edit-Windows-Setup.exe" -ArgumentList "/S"
+          $link = Get-ChildItem "$env:APPDATA/Microsoft/Windows/Start Menu/Programs" -Recurse -Filter "ViViD Edit.lnk" | Select-Object -First 1
+          if (-not $link) { throw "スタートメニューに ViViD Edit がありません" }
+          $exe = (New-Object -ComObject WScript.Shell).CreateShortcut($link.FullName).TargetPath
+          if (-not (Test-Path $exe)) { throw "入れたはずの場所にありません: $exe" }
+          "VIVID_EXE=$exe" >> $env:GITHUB_ENV
+          Write-Output $exe
+
+      - name: 入れたものを動かして確かめる（取り込み・書き出し・文字起こし）
+        run: node test/e2e.mjs "$VIVID_EXE"
+        env:
+          VIVID_SPEECH: '1'
+
+      - name: 確かめたときの画面を残す
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screens
+          path: desktop/out/shots
+          if-no-files-found: ignore
+
+      - name: windows-preview リリースへ置き直す
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          stamp=$(node -p "JSON.parse(require('fs').readFileSync('docs/version.json','utf8')).stamp")
+          notes="組み立て: ${stamp}（commit ${GITHUB_SHA::7}）
+
+          ViViD-Edit-Windows-Setup.exe を開くと入ります（Windows 10 / 11、64 ビット）。
+          青い画面で「WindowsによってPCが保護されました」と出たら「詳細情報」→「実行」。発行元の証明書を付けていないためです。"
+          if gh release view windows-preview >/dev/null 2>&1; then
+            gh release upload windows-preview desktop/out/ViViD-Edit-Windows-Setup.exe --clobber
+            gh release edit windows-preview --title "Windows のソフト版（試作 ${stamp}）" --notes "$notes" --prerelease
+          else
+            gh release create windows-preview desktop/out/ViViD-Edit-Windows-Setup.exe --target "$GITHUB_SHA" --title "Windows のソフト版（試作 ${stamp}）" --notes "$notes" --prerelease
+          fi

@@ -1,0 +1,35 @@
+{
+  "name": "vivid-edit-desktop",
+  "productName": "ViViD Edit",
+  "private": true,
+  "version": "0.1.0",
+  "description": "ViViD Edit の Windows 版（docs/ の Web 版を Electron で包んだもの）",
+  "author": "ViViD Edit",
+  "main": "main.cjs",
+  "scripts": {
+    "web": "node prepare-web.mjs",
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --x64 --publish never",
+    "test": "node test/e2e.mjs"
+  },
+  "devDependencies": {
+    "@huggingface/transformers": "4.3.0",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "playwright-core": "1.66.1"
+  },
+  "build": {
+    "appId": "com.oz-k17.vivid-edit",
+    "productName": "ViViD Edit",
+    "files": ["main.cjs", "web/**"],
+    "directories": { "output": "out", "buildResources": "build" },
+    "electronLanguages": ["ja", "en-US"],
+    "win": { "icon": "build/icon.png" },
+    "nsis": {
+      "artifactName": "ViViD-Edit-Windows-Setup.${ext}",
+      "oneClick": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

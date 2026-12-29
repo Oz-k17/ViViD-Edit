@@ -29,7 +29,7 @@ import {
   tidyCues,
   type ConcatPart,
 } from '../../model/transcript';
-import { WHISPER_MODELS, checkWhisper, transcribe, type WhisperDevice, type WhisperSupport } from '../../engine/transcribe';
+import { WASM_DIR, WHISPER_MODELS, checkWhisper, transcribe, type WhisperDevice, type WhisperSupport } from '../../engine/transcribe';
 import { SPEECH_RATE, decodeAssetAudioRange, describeMediaSupport, measureAssetAudio, readAssetSpeech } from '../../engine/offline-export';
 import { CARD_ICON_LABELS, CARD_ICON_NAMES } from '../../engine/cardIcons';
 import { sortSpeakers } from '../../engine/speakerSort';
@@ -453,7 +453,7 @@ function WhisperSection({
   if (!support.installed) {
     return (
       <p className="muted small">
-        音からの文字起こしは、アプリ版では使えません（{support.reason}）。NAS（Docker 版）から開くと使えます。
+        音からの文字起こしは、アプリ版では使えません（{support.reason}）。Windows のソフト版か、NAS（Docker 版）で使えます。
       </p>
     );
   }
@@ -513,7 +513,7 @@ function WhisperSection({
         beams: careful ? 5 : 1,
         localLibrary: support.localLibrary,
         localModels: local ? 'models/' : null,
-        localWasm: local ? 'ort/' : null,
+        localWasm: local || support.localWasm ? WASM_DIR : null,
         onStage: (next) => {
           stage = next;
           if (initTimer !== null && next !== 'model') {

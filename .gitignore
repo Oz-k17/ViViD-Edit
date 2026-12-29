@@ -18,3 +18,7 @@ docs/whisper/transformers.min.js
 # 速さを測るための組み立て（perf/bench.mjs）
 perf/.dist/
 perf/.dist-prof/
+
+# Windows のソフト版（desktop/）の中間生成物
+desktop/web/
+desktop/out/
