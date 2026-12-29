@@ -107,10 +107,8 @@ const exportOnce = async () => {
   const before = new Set(files());
   await page.locator('.modal.wide-modal').getByRole('button', { name: /^書き出す|書き出しを始める|書き出し開始/ }).first().click();
   const fresh = () => files().filter((f) => !before.has(f) && /\.(mp4|webm)$/.test(f));
-  // できあがったら「保存」を 1 回だけ押す
-  const save = page.locator('.modal.wide-modal').getByRole('button', { name: /保存する|ダウンロード|^保存/ }).first();
-  await save.click({ timeout: 150000 });
-  await until(() => fresh().length > 0, 20000);
+  // できあがると、聞かずに保存する（「もう一度ダウンロード」は押さない）。
+  await until(() => fresh().length > 0, 150000);
   await page.waitForTimeout(1500);
   await page.screenshot({ path: path.join(shots, 'exported.png') });
   return fresh().map((f) => path.join(saved, f));
@@ -119,7 +117,7 @@ await step('書き出し', async () => {
   const made = await exportOnce();
   const [file] = made;
   ok(windows ? '書き出した動画が「ビデオ\\ViViD Edit」に入る' : '書き出した動画が、選んだ保存先に入る', !!file, file ? `${path.basename(file)} ${statSync(file).size}` : 'できていない');
-  ok('1 回押すと 1 つだけ保存する', made.length === 1, made.map((f) => path.basename(f)).join());
+  ok('1 回の書き出しで、1 つだけ保存する', made.length === 1, made.map((f) => path.basename(f)).join());
   if (!file) return;
   const bytes = readFileSync(file).toString('latin1');
   const codecs = ['avc1', 'hvc1', 'vp09', 'av01', 'mp4a', 'Opus'].filter((c) => bytes.includes(c));
