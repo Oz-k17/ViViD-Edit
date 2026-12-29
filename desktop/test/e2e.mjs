@@ -7,17 +7,23 @@
  *
  * sample.mp4 の声は Open JTalk（音声: HTS Voice "NIT ATR503 M001"、名古屋工業大学、CC BY 3.0）で作ったもの。
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
-import { _electron } from 'playwright-core';
+import { chromium } from 'playwright-core';
 
 const here = import.meta.dirname;
 const exe = process.argv[2];
 const shots = path.join(here, '..', 'out', 'shots');
 mkdirSync(shots, { recursive: true });
 const data = mkdtempSync(path.join(tmpdir(), 'vivid-data-'));
-const saved = mkdtempSync(path.join(tmpdir(), 'vivid-videos-'));
+// Windows では、はじめの保存先（本物の「ビデオ」）をそのまま見る。ほかでは一時の場所を保存先に選んでおく。
+const windows = process.platform === 'win32';
+const saved = windows ? path.join(homedir(), 'Videos', 'ViViD Edit') : mkdtempSync(path.join(tmpdir(), 'vivid-videos-'));
+if (!windows) writeFileSync(path.join(data, 'desktop.json'), JSON.stringify({ saveDir: saved }));
+const PORT = 9333;
 
 let failed = 0;
 const ok = (name, good, detail = '') => {
@@ -25,14 +31,33 @@ const ok = (name, good, detail = '') => {
   console.log(`${good ? 'PASS' : 'FAIL'}  ${name}${detail ? `  :: ${detail}` : ''}`);
 };
 const errors = [];
+const until = async (test, ms) => {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 300))) if (await test()) return true;
+  return false;
+};
+/** 使う人と同じように起動し、画面のほうへだけつなぐ（playwright の _electron は、Windows でつながらないまま止まる）。 */
 const launch = async () => {
-  const args = [...(exe ? [] : [path.join(here, '..')]), `--user-data-dir=${data}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])];
-  const app = await _electron.launch({ executablePath: exe, args, timeout: 120000 });
-  await app.evaluate(({ app: a }, dir) => a.setPath('videos', dir), saved);
-  const page = await app.firstWindow();
-  page.on('pageerror', (e) => errors.push(String(e)));
-  await page.waitForSelector('#root > *', { timeout: 30000 });
-  return { app, page };
+  const command = exe ?? createRequire(import.meta.url)('electron');
+  const args = [...(exe ? [] : [path.join(here, '..')]), `--user-data-dir=${data}`, `--remote-debugging-port=${PORT}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])];
+  const child = spawn(command, args, { stdio: ['ignore', 'inherit', 'inherit'] });
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  const list = () => fetch(`http://127.0.0.1:${PORT}/json/list`).then((r) => r.json(), () => []);
+  if (!(await until(async () => (await list()).some((t) => t.url.startsWith('vivid://')), 60000))) throw new Error('窓が開きません');
+  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`, { timeout: 60000 });
+  const context = browser.contexts()[0];
+  // playwright はダウンロードを自分の置き場へ横取りする。ソフトの保存を確かめたいので、やめさせる。
+  await (await browser.newBrowserCDPSession()).send('Browser.setDownloadBehavior', { behavior: 'default' });
+  const main = context.pages().find((p) => p.url().startsWith('vivid://app/index.html'));
+  main.on('pageerror', (e) => errors.push(String(e)));
+  await main.waitForSelector('#root > *', { timeout: 30000 });
+  const close = async () => {
+    await main.close(); // 窓の × と同じ。最後の窓なので、ソフトも終わる
+    const done = await Promise.race([exited.then(() => true), new Promise((r) => setTimeout(() => r(false), 15000))]);
+    ok('窓を閉じると、ソフトも終わる', done);
+    if (!done) child.kill();
+    await browser.close().catch(() => {});
+  };
+  return { app: { context, close }, page: main };
 };
 const step = async (name, work) => {
   try {
@@ -40,10 +65,6 @@ const step = async (name, work) => {
   } catch (error) {
     ok(name, false, String(error).slice(0, 500));
   }
-};
-const until = async (test, ms) => {
-  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 300))) if (await test()) return true;
-  return false;
 };
 const clipsOf = (page) => page.locator('.tl-clip').count();
 
@@ -82,22 +103,23 @@ const exportOnce = async () => {
   await page.getByRole('button', { name: /書き出/ }).first().click();
   await page.locator('.modal.wide-modal').waitFor();
   await page.screenshot({ path: path.join(shots, 'export.png') });
-  const before = new Set(readdirSync(saved, { recursive: true }));
+  const files = () => (existsSync(saved) ? readdirSync(saved) : []);
+  const before = new Set(files());
   await page.locator('.modal.wide-modal').getByRole('button', { name: /^書き出す|書き出しを始める|書き出し開始/ }).first().click();
-  const fresh = () => readdirSync(saved, { recursive: true }).filter((f) => !before.has(f) && /\.(mp4|webm)$/.test(f));
-  // 保存のボタンが出る作りなら押す
-  await until(async () => {
-    const save = page.locator('.modal.wide-modal').getByRole('button', { name: /保存する|ダウンロード|^保存/ }).first();
-    if (fresh().length === 0 && (await save.isVisible().catch(() => false)) && (await save.isEnabled())) await save.click().catch(() => {});
-    return fresh().length > 0;
-  }, 150000);
+  const fresh = () => files().filter((f) => !before.has(f) && /\.(mp4|webm)$/.test(f));
+  // できあがったら「保存」を 1 回だけ押す
+  const save = page.locator('.modal.wide-modal').getByRole('button', { name: /保存する|ダウンロード|^保存/ }).first();
+  await save.click({ timeout: 150000 });
+  await until(() => fresh().length > 0, 20000);
   await page.waitForTimeout(1500);
   await page.screenshot({ path: path.join(shots, 'exported.png') });
   return fresh().map((f) => path.join(saved, f));
 };
 await step('書き出し', async () => {
-  const [file] = await exportOnce();
-  ok('書き出した動画が「ビデオ\\ViViD Edit」に入る', !!file && path.basename(path.dirname(file)) === 'ViViD Edit', file ? `${path.basename(file)} ${statSync(file).size}` : 'できていない');
+  const made = await exportOnce();
+  const [file] = made;
+  ok(windows ? '書き出した動画が「ビデオ\\ViViD Edit」に入る' : '書き出した動画が、選んだ保存先に入る', !!file, file ? `${path.basename(file)} ${statSync(file).size}` : 'できていない');
+  ok('1 回押すと 1 つだけ保存する', made.length === 1, made.map((f) => path.basename(f)).join());
   if (!file) return;
   const bytes = readFileSync(file).toString('latin1');
   const codecs = ['avc1', 'hvc1', 'vp09', 'av01', 'mp4a', 'Opus'].filter((c) => bytes.includes(c));
@@ -116,16 +138,14 @@ await step('開き直し', async () => {
 });
 
 await step('別の窓', async () => {
-  const [peak] = await Promise.all([app.waitForEvent('window'), page.evaluate(() => void window.open('./peak/index.html', '_blank', 'noopener'))]);
+  const [peak] = await Promise.all([app.context.waitForEvent('page', { timeout: 15000 }), page.evaluate(() => void window.open('./peak/index.html', '_blank', 'noopener'))]);
   await peak.waitForSelector('#root > *', { timeout: 15000 });
-  ok('見どころを探すページが、ソフトの中の別の窓で開く', peak.url().startsWith('vivid://app/peak/'));
+  ok('見どころを探すページが、ソフトの中の別の窓で開く', peak.url().startsWith('vivid://app/peak/'), peak.url());
   await peak.close();
-  const opened = await app.evaluate(({ shell }) => { globalThis.opened = []; shell.openExternal = async (u) => void globalThis.opened.push(u); return true; });
   await page.evaluate(() => void window.open('https://example.com/', '_blank'));
   await page.evaluate(() => { location.href = 'https://example.com/moved'; });
-  await page.waitForTimeout(800);
-  const urls = await app.evaluate(() => globalThis.opened);
-  ok('外のページは、いつものブラウザに任せる', opened && urls.length === 2 && page.url().startsWith('vivid://') && app.windows().length === 1, urls.join());
+  await page.waitForTimeout(1500);
+  ok('外のページは、ソフトの中では開かない（編集画面が残る）', page.url().startsWith('vivid://') && app.context.pages().length === 1 && (await clipsOf(page)) > 0, app.context.pages().map((p) => p.url()).join());
 });
 
 if (process.env.VIVID_SPEECH) {
@@ -154,6 +174,6 @@ if (process.env.VIVID_SPEECH) {
 
 ok('画面のエラーなし', errors.length === 0, errors.join(' | ').slice(0, 500));
 await app.close();
-for (const dir of [data, saved]) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+for (const dir of windows ? [data] : [data, saved]) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
 console.log(failed ? `${failed} 件 落ちました` : 'すべて通りました');
-process.exit(failed || !existsSync(shots) ? 1 : 0);
+process.exit(failed ? 1 : 0);
