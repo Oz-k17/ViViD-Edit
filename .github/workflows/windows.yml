@@ -39,15 +39,22 @@ jobs:
       - name: 部品をそろえる
         run: npm ci --no-audit --no-fund
 
+      # 版の番号は、この手順の回数で必ず増える（自動更新は、番号が増えたときだけ入れ替える）。
+      # 更新を確かめるために、番号だけ古いものも作る（配らない）。
       - name: 組み立てる
-        run: npm run web && npm run dist
+        run: |
+          echo "VERSION=0.1.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          npm run web
+          npm run dist -- -c.extraMetadata.version=0.1.0 -c.directories.output=out-old
+          npm run dist -- -c.extraMetadata.version=0.1.${GITHUB_RUN_NUMBER}
+          cat out/latest.yml
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
       - name: 入れてみる（インストーラを、聞かずに進む設定で動かす）
         shell: pwsh
         run: |
-          Start-Process -Wait -FilePath "out/ViViD-Edit-Windows-Setup.exe" -ArgumentList "/S"
+          Start-Process -Wait -FilePath "out-old/ViViD-Edit-0.1.0.exe" -ArgumentList "/S"
           $link = Get-ChildItem "$env:APPDATA/Microsoft/Windows/Start Menu/Programs" -Recurse -Filter "ViViD Edit.lnk" | Select-Object -First 1
           if (-not $link) { throw "スタートメニューに ViViD Edit がありません" }
           $exe = (New-Object -ComObject WScript.Shell).CreateShortcut($link.FullName).TargetPath
@@ -55,7 +62,10 @@ jobs:
           "VIVID_EXE=$exe" >> $env:GITHUB_ENV
           Write-Output $exe
 
-      - name: 入れたものを動かして確かめる（取り込み・書き出し・文字起こし）
+      - name: 自動更新で、新しい版に入れ替わるか確かめる
+        run: node test/update.mjs "$VIVID_EXE" "$VERSION"
+
+      - name: 入れ替わったものを動かして確かめる（取り込み・書き出し・文字起こし）
         run: node test/e2e.mjs "$VIVID_EXE"
         env:
           VIVID_SPEECH: '1'
@@ -91,14 +101,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
+          # 手で入れる人向けの、いつも同じ名前のもの
+          setup=desktop/out/ViViD-Edit-Windows-Setup.exe
+          cp "desktop/out/ViViD-Edit-${VERSION}.exe" "$setup"
           stamp=$(node -p "JSON.parse(require('fs').readFileSync('docs/version.json','utf8')).stamp")
           notes="組み立て: ${stamp}（commit ${GITHUB_SHA::7}）
 
           ViViD-Edit-Windows-Setup.exe を開くと入ります（Windows 10 / 11、64 ビット）。
           青い画面で「WindowsによってPCが保護されました」と出たら「詳細情報」→「実行」。発行元の証明書を付けていないためです。"
           if gh release view windows-preview >/dev/null 2>&1; then
-            gh release upload windows-preview desktop/out/ViViD-Edit-Windows-Setup.exe --clobber
+            gh release upload windows-preview "$setup" "desktop/out/ViViD-Edit-${VERSION}.exe" "desktop/out/ViViD-Edit-${VERSION}.exe.blockmap" --clobber
             gh release edit windows-preview --title "Windows のソフト版（試作 ${stamp}）" --notes "$notes" --prerelease
           else
-            gh release create windows-preview desktop/out/ViViD-Edit-Windows-Setup.exe --target "$GITHUB_SHA" --title "Windows のソフト版（試作 ${stamp}）" --notes "$notes" --prerelease
+            gh release create windows-preview "$setup" "desktop/out/ViViD-Edit-${VERSION}.exe" "desktop/out/ViViD-Edit-${VERSION}.exe.blockmap" --target "$GITHUB_SHA" --title "Windows のソフト版（試作 ${stamp}）" --notes "$notes" --prerelease
           fi
+          # 「新しい版がある」の印は、中身を置き終えてから最後に置く
+          gh release upload windows-preview desktop/out/latest.yml --clobber
+          # 古い版の本体は 1 つ前まで残す（取っている途中の人のため）。小さい blockmap は、変わった所だけを取るのに要るので残す
+          gh release view windows-preview --json assets --jq '.assets[].name' | grep -E '^ViViD-Edit-[0-9.]+\.exe$' | sort -V | head -n -2 | while read -r old; do
+            gh release delete-asset windows-preview "$old" --yes
+          done

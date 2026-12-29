@@ -4,9 +4,11 @@
  * - 中身は `vivid://app/` という自分だけの住所で配る。`file://` では Worker も fetch も通らず、文字起こしが動かないため。
  *   ポートを開かないので、ほかのアプリやネットワークからは触れない
  * - 画面側には Node の機能を渡さない（sandbox・contextIsolation）。preload も無い
+ * - 新しい版は裏で取っておき、閉じたときに入れ替える。書き出し中に閉じようとしたら、先に聞く
  * - 書き出した動画などは、聞かずに決めたフォルダへ保存する（はじめは「ビデオ」の中の ViViD Edit）
  */
 const { app, BrowserWindow, Menu, Notification, desktopCapturer, dialog, protocol, screen, session, shell } = require('electron');
+const { autoUpdater } = require('electron-updater');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -95,6 +97,23 @@ async function serve(request) {
   });
 }
 
+// ---- 終わりかた ----
+
+/** 窓を 1 つ閉じるのではなく、ソフトごと終わろうとしているか。 */
+let quitting = false;
+/** 終わるときに新しい版へ入れ替え、そのまま開き直すか（ふつうは入れ替えるだけ）。 */
+let restartToUpdate = false;
+app.on('before-quit', () => {
+  quitting = true;
+});
+
+const waiting = [];
+/** フォルダへ書いている最中のものが無くなったら呼ぶ。 */
+function whenSaved(work) {
+  if (writing.size === 0) work();
+  else waiting.push(work);
+}
+
 // ---- 窓 ----
 
 const inside = (url) => url.startsWith(`${ORIGIN}/`);
@@ -115,9 +134,13 @@ function createWindow() {
   const { width = 1440, height = 900, maximized = false } = readSettings().window ?? {};
   const win = new BrowserWindow({ width, height, minWidth: 900, minHeight: 600, backgroundColor: '#141717', show: false, webPreferences });
   win.once('ready-to-show', () => (maximized ? win.maximize() : win.show()));
-  win.on('close', () => {
+  win.on('close', (event) => {
     const { width: w, height: h } = win.getNormalBounds();
     writeSettings({ window: { width: w, height: h, maximized: win.isMaximized() } });
+    // 動画をフォルダへ書いている最中に閉じると、途中までのファイルになる。書き終えてから閉じる。
+    if (writing.size === 0) return;
+    event.preventDefault();
+    whenSaved(() => (quitting ? app.quit() : win.isDestroyed() || win.close()));
   });
   void win.loadURL(`${ORIGIN}/index.html`);
 }
@@ -132,6 +155,36 @@ app.on('web-contents-created', (_event, contents) => {
     if (inside(url)) return { action: 'allow', overrideBrowserWindowOptions: { width: 1280, height: 860, backgroundColor: '#141717', webPreferences } };
     openOutside(url);
     return { action: 'deny' };
+  });
+  // 書き出し中（画面側が beforeunload で止めている）。何もしなければ窓は残る。答えを待つ間も、書き出しは進む。
+  let asking = false;
+  contents.on('will-prevent-unload', () => {
+    const win = BrowserWindow.fromWebContents(contents);
+    if (!win || asking) return;
+    asking = true;
+    void dialog
+      .showMessageBox(win, {
+        type: 'warning',
+        title: 'ViViD Edit',
+        message: '書き出しの途中です',
+        detail: 'いま閉じると、書き出しはやり直しになります。',
+        buttons: ['書き出しを続ける', '閉じる'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      })
+      .then(({ response }) => {
+        asking = false;
+        if (response === 0) {
+          quitting = false;
+          restartToUpdate = false;
+          return;
+        }
+        whenSaved(() => {
+          if (!win.isDestroyed()) win.destroy();
+          if (quitting) app.quit();
+        });
+      });
   });
   // 画面の外へファイルを落としたときなどに、編集画面ごと別のものへ移らないようにする。
   contents.on('will-navigate', (event) => {
@@ -159,6 +212,18 @@ app.on('web-contents-created', (_event, contents) => {
 // ---- 保存 ----
 
 const notices = new Set(); // 押されるまで手放さない（片付けられると、押しても何も起きなくなる）
+function notify(title, body, onClick) {
+  if (!Notification.isSupported()) return;
+  const notice = new Notification({ title, body });
+  notices.add(notice);
+  notice.on('click', () => {
+    onClick?.();
+    notices.delete(notice);
+  });
+  notice.on('close', () => notices.delete(notice));
+  notice.show();
+}
+
 function setupDownloads(ses) {
   ses.on('will-download', (_event, item) => {
     let file;
@@ -171,20 +236,13 @@ function setupDownloads(ses) {
     item.setSavePath(file);
     item.once('done', (_e, state) => {
       writing.delete(file);
+      if (writing.size === 0) for (const work of waiting.splice(0)) setImmediate(work);
       if (state === 'cancelled') return;
       if (state !== 'completed') {
         dialog.showErrorBox('保存できませんでした', `${file}\n\n空き容量と、保存先のフォルダに書き込めるかを確かめてください。`);
         return;
       }
-      if (!Notification.isSupported()) return;
-      const notice = new Notification({ title: '保存しました', body: `${path.basename(file)}\n押すと、フォルダを開きます` });
-      notices.add(notice);
-      notice.on('click', () => {
-        shell.showItemInFolder(file);
-        notices.delete(notice);
-      });
-      notice.on('close', () => notices.delete(notice));
-      notice.show();
+      notify('保存しました', `${path.basename(file)}\n押すと、フォルダを開きます`, () => shell.showItemInFolder(file));
     });
   });
 }
@@ -193,6 +251,64 @@ async function chooseSaveDir() {
   const picked = await dialog.showOpenDialog({ title: '書き出した動画の保存先', defaultPath: saveDir(), properties: ['openDirectory', 'createDirectory'] });
   if (!picked.canceled && picked.filePaths[0]) writeSettings({ saveDir: picked.filePaths[0] });
 }
+
+// ---- 自動更新 ----
+
+const CHECK_EVERY = 6 * 60 * 60 * 1000;
+/** 'none' … 入れたものではない（開発用） / 'idle' / 'loading' … 取っている / 'ready' … 閉じれば入れ替わる */
+let updateState = 'none';
+
+function updateLog(level, message) {
+  try {
+    const file = path.join(app.getPath('userData'), 'updater.log');
+    if (fs.existsSync(file) && fs.statSync(file).size > 200_000) fs.rmSync(file);
+    fs.appendFileSync(file, `${new Date().toISOString()} ${level} ${message}\n`);
+  } catch {
+    /* 記録できなくても動く */
+  }
+}
+
+/** 裏で取っておき、ソフトを閉じたときに入れ替える。作業の途中で止めたり、開き直したりはしない。 */
+function setupUpdates() {
+  if (!app.isPackaged || process.platform !== 'win32') return;
+  updateState = 'idle';
+  autoUpdater.logger = { info: (m) => updateLog('info', m), warn: (m) => updateLog('warn', m), error: (m) => updateLog('error', m), debug: () => undefined };
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  const set = (state) => {
+    if (updateState === 'ready') return;
+    updateState = state;
+    setupMenu();
+  };
+  autoUpdater.on('update-available', () => set('loading'));
+  autoUpdater.on('update-not-available', () => set('idle'));
+  autoUpdater.on('error', () => set('idle'));
+  autoUpdater.on('update-downloaded', () => {
+    if (updateState === 'ready') return;
+    set('ready');
+    notify('新しい版の用意ができました', 'ソフトを閉じると、入れ替わります');
+  });
+  // つながらないときは黙って次を待つ。
+  const check = () => updateState === 'ready' || void autoUpdater.checkForUpdates().catch(() => undefined);
+  setTimeout(check, 5000);
+  setInterval(check, CHECK_EVERY);
+}
+
+async function checkNow() {
+  let message = '新しい版が見つかりました';
+  let detail = '裏で取っています。終わったら知らせます。';
+  try {
+    const found = await autoUpdater.checkForUpdates();
+    if (!found?.isUpdateAvailable) [message, detail] = ['いちばん新しい版です', ''];
+  } catch {
+    [message, detail] = ['確かめられませんでした', 'ネットにつながっているかを見て、もう一度試してください。'];
+  }
+  await dialog.showMessageBox({ type: 'info', title: 'ViViD Edit', message, detail, buttons: ['OK'] });
+}
+
+app.on('will-quit', () => {
+  if (updateState === 'ready' && restartToUpdate) autoUpdater.quitAndInstall(true, true);
+});
 
 // ---- 許可 ----
 
@@ -239,8 +355,17 @@ function setupMenu() {
         label: 'ヘルプ',
         submenu: [
           { label: '使い方', click: openManual },
-          { label: '新しい版を見る', click: () => openOutside('https://github.com/Oz-k17/ViViD-Edit/releases/tag/windows-preview') },
-          { label: `この版: ${build()}`, enabled: false },
+          updateState === 'ready'
+            ? {
+                label: '新しい版に入れ替えて開き直す',
+                click: () => {
+                  restartToUpdate = true;
+                  app.quit();
+                },
+              }
+            : { label: updateState === 'loading' ? '新しい版を取っています…' : '新しい版を確かめる', enabled: updateState === 'idle', click: () => void checkNow() },
+          { label: '配布ページを開く', click: () => openOutside('https://github.com/Oz-k17/ViViD-Edit/releases/tag/windows-preview') },
+          { label: `この版: ${build()} / ${app.getVersion()}`, enabled: false },
         ],
       },
     ]),
@@ -265,5 +390,6 @@ else {
     setupDownloads(session.defaultSession);
     setupMenu();
     createWindow();
+    setupUpdates();
   });
 }

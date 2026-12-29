@@ -22,3 +22,4 @@ perf/.dist-prof/
 # Windows のソフト版（desktop/）の中間生成物
 desktop/web/
 desktop/out/
+desktop/out-old/

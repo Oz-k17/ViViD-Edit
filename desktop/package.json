@@ -21,15 +21,34 @@
   "build": {
     "appId": "com.oz-k17.vivid-edit",
     "productName": "ViViD Edit",
-    "files": ["main.cjs", "web/**"],
-    "directories": { "output": "out", "buildResources": "build" },
-    "electronLanguages": ["ja", "en-US"],
-    "win": { "icon": "build/icon.png" },
+    "files": [
+      "main.cjs",
+      "web/**"
+    ],
+    "directories": {
+      "output": "out",
+      "buildResources": "build"
+    },
+    "electronLanguages": [
+      "ja",
+      "en-US"
+    ],
+    "win": {
+      "icon": "build/icon.png"
+    },
     "nsis": {
-      "artifactName": "ViViD-Edit-Windows-Setup.${ext}",
+      "artifactName": "ViViD-Edit-${version}.${ext}",
       "oneClick": true,
       "perMachine": false,
       "deleteAppDataOnUninstall": false
+    },
+    "publish": {
+      "provider": "generic",
+      "url": "https://github.com/Oz-k17/ViViD-Edit/releases/download/windows-preview/",
+      "useMultipleRangeRequest": false
     }
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

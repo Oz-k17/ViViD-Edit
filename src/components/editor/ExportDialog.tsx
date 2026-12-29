@@ -169,6 +169,15 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const size = exportSize(aspect, quality);
   const running = progress !== null || extraBusy !== null;
 
+  // 書き出し中にタブ・窓を閉じようとしたら、本当に閉じるかを聞いてもらう。
+  // ブラウザは決まった文で聞き、Windows のソフト版は desktop/main.cjs が自分の言葉で聞く。
+  useEffect(() => {
+    if (!running) return;
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [running]);
+
   useEffect(() => {
     let alive = true;
     setCodecOk(null);

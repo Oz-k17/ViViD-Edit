@@ -7,7 +7,7 @@
  *
  * sample.mp4 の声は Open JTalk（音声: HTS Voice "NIT ATR503 M001"、名古屋工業大学、CC BY 3.0）で作ったもの。
  */
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
@@ -57,7 +57,8 @@ const launch = async () => {
     if (!done) child.kill();
     await browser.close().catch(() => {});
   };
-  return { app: { context, close }, page: main };
+  const gone = (ms) => Promise.race([exited.then(() => true), new Promise((r) => setTimeout(() => r(false), ms))]);
+  return { app: { context, close, gone }, page: main };
 };
 const step = async (name, work) => {
   try {
@@ -125,6 +126,36 @@ await step('書き出し', async () => {
   if (process.platform === 'win32') ok('中身は H.264・AAC の MP4', bytes.slice(4, 8) === 'ftyp' && codecs.includes('avc1') && codecs.includes('mp4a'), codecs.join());
   await page.keyboard.press('Escape');
 });
+
+if (windows) {
+  await step('書き出し中に閉じる', async () => {
+    const press = (button) => {
+      const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(here, 'dialog.ps1'), '-Button', button], { encoding: 'utf8' });
+      return { good: r.status === 0, text: `${r.stdout} ${r.stderr}`.trim().slice(0, 300) };
+    };
+    const cdp = await page.context().newCDPSession(page);
+    const begin = async () => {
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 12 }); // 答える前に書き出しが終わらないように
+      if (!(await page.locator('.modal.wide-modal').isVisible())) await page.getByRole('button', { name: /書き出/ }).first().click();
+      await page.locator('.modal.wide-modal').getByRole('button', { name: /^書き出す|書き出しを始める|書き出し開始/ }).first().click();
+      await page.waitForTimeout(1500);
+    };
+    const count = () => readdirSync(saved).filter((f) => /\.mp4$/.test(f)).length;
+    const had = count();
+    await begin();
+    const stay = press('書き出しを続ける');
+    await page.waitForTimeout(1000);
+    ok('書き出し中に窓を閉じようとすると聞かれ、「続ける」で残る', stay.good && (await clipsOf(page)) > 0, stay.text);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    ok('続けた書き出しは、最後まで終わって保存される', await until(() => count() === had + 1, 120000), `${had} → ${count()}`);
+    await page.waitForTimeout(1500);
+    await begin();
+    const leave = press('閉じる');
+    ok('「閉じる」なら、書き出しをやめて終わる', leave.good && (await app.gone(20000)) && count() === had + 1, `${leave.text} ${count()}`);
+    ({ app, page } = await launch());
+    await until(async () => (await clipsOf(page)) > 0, 15000);
+  });
+}
 
 await step('開き直し', async () => {
   const count = await clipsOf(page);

@@ -102,8 +102,10 @@ ffmpeg.wasm のような重量級の変換エンジンは持ち込まず、エ�
 - **文字起こしの部品**: `prepare-web.mjs` が transformers.js と onnxruntime の wasm を `desktop/web/` へ写します（リポジトリには入れない）。版が `TRANSFORMERS_VERSION` と違うと止まります。モデルは使うときに取ります
 - **保存**: `will-download` で受けて、「ビデオ\ViViD Edit」へ聞かずに書きます。同じ名前があれば番号を付けます
 - **安全**: 画面側に Node の機能を渡しません（sandbox・preload 無し）。外のページは、いつものブラウザで開きます
+- **自動更新**: electron-updater。`windows-preview` リリースの `latest.yml` を、開いて 5 秒後と 6 時間ごとに見ます。変わった所だけを取り（blockmap）、閉じたときに入れ替えます。版の番号はワークフローの回数（`0.1.<回数>`）。記録は `%APPDATA%` の `updater.log`
+- **書き出し中に閉じるとき**: 画面側（`ExportDialog`）が `beforeunload` で止め、`main.cjs` が `will-prevent-unload` で受けて聞きます。答えを待つ間も書き出しは進みます。フォルダへ書いている最中は、書き終えてから閉じます。ブラウザ版では、ブラウザの決まった文で聞かれます
 - **置き場**: 素材と作品は `%APPDATA%` の下。入れ直しても消えません
-- **組み立て**: `.github/workflows/windows.yml`。本物の Windows で、組み立て → 入れる → `desktop/test/e2e.mjs`（取り込み・書き出し・開き直し・本物のモデルでの文字起こし）を通ったときだけ、`windows-preview` リリースに置きます。`latest` には触りません
+- **組み立て**: `.github/workflows/windows.yml`。本物の Windows で、組み立て → 古い版を入れる → 自動更新（`desktop/test/update.mjs`）→ `desktop/test/e2e.mjs`（取り込み・書き出し中に閉じる・書き出し・開き直し・本物のモデルでの文字起こし）を通ったときだけ、`windows-preview` リリースに置きます。`latest` には触りません
 - **手元で動かす**: `cd desktop && npm ci && npm run web && npm start`
 
 ## 機能ごとの中身
