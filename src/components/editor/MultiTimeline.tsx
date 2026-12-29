@@ -1,6 +1,7 @@
 import { screenScale, toLayout } from '../../engine/uiScale';
 import { markersOf, removeMarker, renameMarker } from '../../model/markers';
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { useMediaAssets } from './MediaPanel';
 import { formatTime, assetHasSound, mediaRegistry } from '../../engine/media';
 import { player } from '../../engine/player';
 import { sourceLengthOf } from '../../engine/sourceLength';
@@ -933,6 +934,8 @@ function Lane({
   onMenu: (x: number, y: number, clipId: string) => void;
 }) {
   const { sequence, apply, insertMode, selection, setSelection, toggleSelection, isSelected, editMode, enterNest } = useEditor();
+  // 開き直した直後は、作品のほうが先に出て、素材はあとから読み戻される。読めたら名前とコマの絵を出す。
+  useMediaAssets();
   const { settings } = useApp();
   const rowScale = useContext(RowScaleContext);
   const [dropping, setDropping] = useState(false);

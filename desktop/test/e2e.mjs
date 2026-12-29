@@ -133,17 +133,8 @@ await step('開き直し', async () => {
   ({ app, page } = await launch());
   await until(async () => (await clipsOf(page)) === count, 15000);
   ok('閉じて開き直しても、作品と素材が残っている', count > 0 && (await clipsOf(page)) === count, `${count} → ${await clipsOf(page)}`);
-});
-
-await step('別の窓', async () => {
-  const [peak] = await Promise.all([app.context.waitForEvent('page', { timeout: 15000 }), page.evaluate(() => void window.open('./peak/index.html', '_blank', 'noopener'))]);
-  await peak.waitForSelector('#root > *', { timeout: 15000 });
-  ok('見どころを探すページが、ソフトの中の別の窓で開く', peak.url().startsWith('vivid://app/peak/'), peak.url());
-  await peak.close();
-  await page.evaluate(() => void window.open('https://example.com/', '_blank'));
-  await page.evaluate(() => { location.href = 'https://example.com/moved'; });
-  await page.waitForTimeout(1500);
-  ok('外のページは、ソフトの中では開かない（編集画面が残る）', page.url().startsWith('vivid://') && app.context.pages().length === 1 && (await clipsOf(page)) > 0, app.context.pages().map((p) => p.url()).join());
+  const named = async () => (await page.locator('.tl-clip').allInnerTexts()).every((t) => t.includes('sample.mp4'));
+  ok('開き直した直後から、タイムラインに素材の名前が出る', await until(named, 5000), (await page.locator('.tl-clip').allInnerTexts()).join().replace(/\n/g, ' '));
 });
 
 if (process.env.VIVID_SPEECH) {
@@ -169,6 +160,18 @@ if (process.env.VIVID_SPEECH) {
     ok('NAS なしで文字起こしができ、字幕が並ぶ', done && !note && lines.join('').match(/ゲーム|洞窟|宝/) !== null, `${seconds} 秒 ${note} ${lines.join(' / ').replace(/\n/g, ' ')}`);
   });
 }
+
+// 移ろうとして止められたあとは playwright が待ち続けることがあるので、最後にやる。
+await step('別の窓', async () => {
+  const [peak] = await Promise.all([app.context.waitForEvent('page', { timeout: 15000 }), page.evaluate(() => void window.open('./peak/index.html', '_blank', 'noopener'))]);
+  await peak.waitForSelector('#root > *', { timeout: 15000 });
+  ok('見どころを探すページが、ソフトの中の別の窓で開く', peak.url().startsWith('vivid://app/peak/'), peak.url());
+  await peak.close();
+  await page.evaluate(() => void window.open('https://example.com/', '_blank'));
+  await page.evaluate(() => { location.href = 'https://example.com/moved'; });
+  await page.waitForTimeout(1500);
+  ok('外のページは、ソフトの中では開かない（編集画面が残る）', page.url().startsWith('vivid://') && app.context.pages().length === 1 && (await clipsOf(page)) > 0, app.context.pages().map((p) => p.url()).join());
+});
 
 ok('画面のエラーなし', errors.length === 0, errors.join(' | ').slice(0, 500));
 await app.close();

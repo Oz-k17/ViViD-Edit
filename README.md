@@ -33,9 +33,10 @@
 | --- | --- | --- |
 | **iPad** | ⬇ [**iPad 用**](https://github.com/Oz-k17/ViViD-Edit/releases/download/latest/ViViD-Edit-iPad.zip) | 「ファイル」で ZIP をタップ → 出てきた `ViViD-Edit` フォルダの `ViVidEdit.swiftpm` をタップ → Swift Playgrounds で ▶ |
 | **パソコン** | ⬇ [**パソコン用**](https://github.com/Oz-k17/ViViD-Edit/releases/download/latest/ViViD-Edit-PC.zip) | ZIP を展開 → `ViViD-Edit` フォルダの `index.html` をブラウザで開く |
+| **Windows のソフト版**（試作） | ⬇ [**Windows 用**](https://github.com/Oz-k17/ViViD-Edit/releases/download/windows-preview/ViViD-Edit-Windows-Setup.exe) | 開くと入る → スタートメニューの「ViViD Edit」（下の「Windows のソフト版」） |
 | iPhone | （ZIP では動きません） | 下の「iPhone で使う」 |
 
-<!-- version -->いまの版: **2026-12-30 00:47（日本時間）** に組み立てたもの<!-- /version -->
+<!-- version -->いまの版: **2026-12-30 01:08（日本時間）** に組み立てたもの<!-- /version -->
 
 **この説明書は、ZIP を展開した `ViViD-Edit` フォルダの「使い方.html」でも読めます**（パソコン版・iPad 版とも。ネットにつながっていなくても開けます）。
 
@@ -57,6 +58,17 @@
 ### パソコン
 
 ZIP を展開して **`index.html`** をブラウザで開くだけです。インストールは要りません。
+
+### Windows のソフト版（試作）
+
+ダウンロードした `ViViD-Edit-Windows-Setup.exe` を開くと入ります（Windows 10 / 11、64 ビット）。編集の機能はブラウザ版と同じです。
+
+- **青い画面で「WindowsによってPCが保護されました」と出たら**、「詳細情報」→「実行」を押してください。発行元の証明書（有料）を付けていないためです
+- **NAS が無くても、音から字幕を起こせます。** はじめの 1 回だけ、モデルをネットから取ってきます
+- **書き出した動画は「ビデオ」の中の `ViViD Edit` フォルダに入ります。** メニューの「ファイル → 保存先を変える」で変えられます
+- **ブラウザ版の作品・素材は、そのままでは出てきません**（置き場が別です）。作品はファイルに保存すれば開けますが、取り込んだ動画は入っていないので、その部分は空になります。作りかけのものはブラウザ版で仕上げ、新しく作るものからソフト版を使うのがおすすめです
+- 新しい版は自動では入りません。「ヘルプ → 新しい版を見る」から入れ直してください。作品は残ります
+- 画面の録画は、カーソルのある画面を丸ごと録ります（窓だけは選べません）
 
 ### iPad
 
@@ -479,7 +491,7 @@ iPhone には Swift Playgrounds が無く、Safari は「ファイル」の中�
 | small | ぎりぎり使える |
 | base | 粗い |
 
-- **NAS（Docker 版）から開いたときに使えます。** iPad アプリ版と、パソコンでファイルから開いたときは使えません（理由が画面に出ます）
+- **Windows のソフト版と、NAS（Docker 版）から開いたときに使えます。** iPad アプリ版と、パソコンでファイルから開いたときは使えません（理由が画面に出ます）
 - 初めて使うときは、文字起こしの部品とモデルをネットから取ってくるので時間がかかります
 
 ### わたし辞書（字幕の直しを覚える）
