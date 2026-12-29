@@ -23,7 +23,7 @@ import { addMarker } from './markers';
 import { addTrack, tracksOf } from './ops';
 import type { TimeRange } from './tempo';
 import { bandSource, buildThreeBand } from './threeBand';
-import { clipTimeline, tidyCues, type Cue } from './transcript';
+import { clipTimeline, readableDuration, type Cue } from './transcript';
 import type { Clip, Sequence, TextProps } from './types';
 
 export const COMMENT_SECONDS = 3.5;
@@ -82,7 +82,7 @@ export interface ClipStyles {
 const LINE_CHARS = 9.1;
 const widthOf = (text: string) => [...text].reduce((n, ch) => n + (ch.charCodeAt(0) < 0x80 ? 0.55 : 1), 0);
 /** 行の頭に来ると、言葉の途中で切れて見える字（linebreak.ts の禁則に足す分）。 */
-const TAIL = /^[んたてだで]/;
+const TAIL = /^(?:[んたて]|で(?!も)|だ(?!か|め)|[さねよなし](?![ぁ-んー]))/;
 
 /**
  * 字幕を 2 行に分ける。意味の切れ目（句読点・助詞・linebreak.ts の点数）を優先し、長さの釣り合いと、
@@ -101,6 +101,50 @@ export function captionLines(text: string): string {
     if (total < best.cost) best = { cost: total, lines: rows.join('\n') };
   }
   return best.lines;
+}
+
+const bareLength = (text: string) => [...text.replace(/[\s、。]/g, '')].length || 1;
+
+/** 時間を、言葉の長さに合わせて分ける。 */
+function shareTime(start: number, end: number, texts: string[]): { start: number; end: number; text: string }[] {
+  const total = texts.reduce((n, t) => n + bareLength(t), 0);
+  let at = start;
+  return texts.map((text, i) => {
+    const from = at;
+    at = i === texts.length - 1 ? end : at + (bareLength(text) / total) * (end - start);
+    return { start: from, end: at, text };
+  });
+}
+
+/**
+ * 起こした行を、文の終わりで分ける。続けて話すと何文も 1 行で返ってくることがあり、
+ * そのままでは「この文だけ外す」「ここは別の人」ができない。
+ */
+export function splitSentences(line: { start: number; end: number; text: string }): { start: number; end: number; text: string }[] {
+  const parts = (line.text.match(/[^。！？!?]+[。！？!?」』）]*/g) ?? [line.text]).map((t) => t.trim()).filter(Boolean);
+  // 「え？」のような短い文は、次の文と分けない（一瞬だけの行を増やさない）。
+  const rows: string[] = [];
+  for (const part of parts) {
+    if (rows.length > 0 && bareLength(rows[rows.length - 1]) < 4) rows[rows.length - 1] += part;
+    else rows.push(part);
+  }
+  return shareTime(line.start, line.end, rows.length > 0 ? rows : [line.text]);
+}
+
+/** 長いセリフを、1 枚に入る長さ（2 行）まで、意味の切れ目で分ける。言葉の途中では切らない。 */
+export function captionChunks(text: string): string[] {
+  if (text.includes('\n')) return [text];
+  if (widthOf(text) <= CAPTION_CHARS) return [text];
+  let best: { cost: number; p: number } | null = null;
+  for (let p = 3; p <= text.length - 3; p += 1) {
+    if (!canBreakAt(text, p) || TAIL.test(text.slice(p))) continue;
+    const score = breakScore(text, p);
+    const balance = Math.abs(widthOf(text.slice(0, p)) - widthOf(text.slice(p))) * 0.18;
+    const cost = balance + (score <= 1 ? 6 : (5 - Math.min(5, score)) * 0.6);
+    if (!best || cost < best.cost) best = { cost, p };
+  }
+  if (!best) return [text];
+  return [text.slice(0, best.p), text.slice(best.p)].map((t) => t.trim()).filter(Boolean).flatMap(captionChunks);
 }
 
 /** 使わない行の所を、残す範囲から抜く。言葉の頭と終わりを切らないよう、使う行の前後には少し余白を残す。 */
@@ -237,7 +281,9 @@ export function buildClip(base: Sequence, recipe: ClipRecipe, styles: ClipStyles
     const over = cue.start < lowFree - 0.15 && line.speaker !== lowSpeaker;
     const next = cues[i + 1];
     // 次の行が始まるまでなら、読める長さへ伸ばしてよい。
-    const tidy = tidyCues([cue], { maxChars: CAPTION_CHARS }).cues.map((c) => ({ ...c, end: Math.min(c.end, next && !over ? Math.max(next.start, c.start + 0.1) : c.end, total) }));
+    const limit = Math.min(total, next && !over ? Math.max(next.start, cue.start + 0.1) : total);
+    const shared = shareTime(cue.start, Math.min(cue.end, limit), captionChunks(text));
+    const tidy = shared.map((c, k) => (k === shared.length - 1 ? { ...c, end: Math.min(limit, Math.max(c.end, c.start + readableDuration(c.text))) } : c));
     const style = (line.speaker && styles.members[line.speaker]) || styles.plain;
     const grey = known && !line.speaker;
     let trackId = captionTrack.id;
@@ -262,8 +308,8 @@ export function buildClip(base: Sequence, recipe: ClipRecipe, styles: ClipStyles
         ...(line.punch === 'strong' ? { animationDuration: 0.4 } : {}),
         role: 'caption',
         speaker: line.speaker,
-        // 自動で分けたときの改行は付け直す（手で入れた改行は、そのまま使う）。
-        content: text.includes('\n') ? part.text : captionLines(part.text.replace(/\n/g, '')),
+        // 字幕の終わりの「。」「、」は出さない。
+        content: captionLines(part.text).replace(/[。、]+$/, ''),
       });
       seq = { ...seq, clips: [...seq.clips, { ...clip, y: over ? highY : lowY }] };
       captions += 1;

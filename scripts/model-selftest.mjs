@@ -2935,7 +2935,7 @@ eq('空文字', wrap('', 10), ['']);
   check('字幕の時刻が、並べ直したあとの秒になっている', near(caps[0].start, 4.5) && caps[0].text.content === 'ひとつめ', String(caps[0]?.start));
   check('人の色が付く。分からない人はグレー', caps[0].text.color === '#9900ff' && caps[1].text.color === C.UNKNOWN_COLOR);
   check('分からない行には、確かめての印', made.unknown === 1 && made.sequence.markers.length === 1 && made.sequence.markers[0].kind === 'check' && near(made.sequence.markers[0].time, caps[1].start));
-  const long = caps.filter((c) => c.start >= 24); check('長いセリフは、縮めずに分けて順に出す', long.length >= 2 && long.every((c, i) => i === 0 || c.start >= long[i - 1].start + long[i - 1].duration - 0.011) && long.map((c) => c.text.content.replace(/\n/g, '')).join('') === recipe.lines[3].text, JSON.stringify(long.map((c) => c.text.content)));
+  const long = caps.filter((c) => c.start >= 24); check('長いセリフは、縮めずに分けて順に出す', long.length >= 2 && long.every((c, i) => i === 0 || c.start >= long[i - 1].start + long[i - 1].duration - 0.011) && long.map((c) => c.text.content).join('').replace(/[\n、。]/g, '') === recipe.lines[3].text.replace(/[、。]/g, ''), JSON.stringify(long.map((c) => c.text.content)));
   const over = cl.filter((c) => c.trackId === track('重なった声')); check('重なった別の人の声は、上に出す', over.length === 1 && over[0].text.content === 'かぶせた声' && over[0].y < 0 && caps[0].y > 0);
   const shot = vids.find((c) => c.crop.dh === 1 && c.crop.dw === 1 && c.trackId === track('見せ場'));
   check('見せ場は、顔の枠の中から縦長に切った全画面', shot && shot.crop.sx >= 0.78 && shot.crop.sx + shot.crop.sw <= 1.0001 && near((shot.crop.sw * 1920) / (shot.crop.sh * 1080), 9 / 16, 0.01) && near(shot.start, 14.5) && near(shot.sourceIn, 116), JSON.stringify(shot?.crop));
@@ -2951,6 +2951,14 @@ eq('空文字', wrap('', 10), ['']);
     check('字幕は、意味の切れ目で 2 行に分ける', got[0] === 'あの宝箱、|開けてもいいですか' && got[1] === '逃げて' && got[2] === 'だから言ったじゃん、|逃げて逃げて' && ['光ってる時が|いちばん危ないんだって', '光ってる時がいちばん|危ないんだって'].includes(got[4]), JSON.stringify(got));
     check('良い切れ目が無ければ、言葉の途中で切らない', !/\|[んた]/.test(got[3]) && !/ぐ\|ら/.test(got[5]), JSON.stringify(got));
     check('手で入れた改行は、そのまま', cut('ほら\n見てよこれすごいでしょう') === 'ほら|見てよこれすごいでしょう');
+  }
+  {
+    const talk = '今日はみんなで新しいゲームを遊びます。まずは洞窟に入って、宝箱を探しましょう。危ないので、気をつけてください。';
+    const rows = C.splitSentences({ start: 0, end: 10, text: talk });
+    check('続けて話した行は、文の終わりで分ける（時間は言葉の長さで）', rows.length === 3 && rows[0].start === 0 && rows[2].end === 10 && rows.every((r, i) => i === 0 || r.start === rows[i - 1].end) && rows.map((r) => r.text).join('') === talk, JSON.stringify(rows));
+    check('短い相づちだけの行は作らない', C.splitSentences({ start: 0, end: 3, text: 'え？なんで開けたの？' }).length === 1);
+    const chunks = rows.flatMap((r) => C.captionChunks(r.text));
+    check('長い字幕は、言葉の途中で切らずに分ける', chunks.join('') === talk && !chunks.some((c) => /探$|^し|^んな/.test(c)) && chunks.every((c) => [...c].length <= 20 && [...c].length >= 4), JSON.stringify(chunks));
   }
   let threw = false; try { C.buildClip(F.createSequence(), { ...recipe, keep: [] }, styles); } catch { threw = true; } check('使う所が無ければ、組まない', threw);
 

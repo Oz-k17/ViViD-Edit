@@ -6,7 +6,7 @@
 import { textClip, baseClip, createSequence, uid } from '../model/factory';
 import { loudSignal, findCandidates, voiceSignal, type Candidate } from '../model/candidates';
 import { ADVICE_SCHEMA, ADVICE_SYSTEM, adviceContent, parseAdvice, type ClipAdvice } from '../model/clipAdvice';
-import { volumeUnderPeak, type ClipLine } from '../model/clipMaker';
+import { splitSentences, volumeUnderPeak, type ClipLine } from '../model/clipMaker';
 import { volumeFor } from '../model/audioFinish';
 import { loudnessOfSpans } from '../model/audioMeter';
 import { tracksOf } from '../model/ops';
@@ -69,6 +69,7 @@ export async function hearLines(
     onProgress: (percent) => options.onNote(`文字起こしのモデルを取っています… ${Math.round(percent)}%`),
   });
   return cues
+    .flatMap(splitSentences)
     .map((c) => ({ id: uid('ln'), start: c.start + speech.start, end: c.end + speech.start, text: options.fix(c.text.trim()), speaker: null, use: true, punch: null }))
     .filter((l) => l.text && l.start < range.end && l.end > range.start);
 }
