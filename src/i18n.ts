@@ -9,6 +9,7 @@ export type Lang = 'ja' | 'en';
 const EN: Record<string, string> = {
   // 共通
   エディタ: 'Editor',
+  プロジェクト: 'Projects',
   素材管理: 'Media',
   テンプレ: 'Templates',
   設定: 'Settings',

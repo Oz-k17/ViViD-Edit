@@ -3,6 +3,7 @@ import { UpdateBanner } from './components/UpdateBanner';
 import { SaveStatusBanner } from './components/SaveStatusBanner';
 import EditorPage from './pages/EditorPage';
 import MediaLibraryPage from './pages/MediaLibraryPage';
+import ProjectsPage from './pages/ProjectsPage';
 import SettingsPage from './pages/SettingsPage';
 import TemplatesPage from './pages/TemplatesPage';
 import OutputsPage from './pages/OutputsPage';
@@ -22,6 +23,7 @@ export default function App() {
         <Routes
           routes={{
             '/': () => <EditorPage />,
+            '/projects': () => <ProjectsPage />,
             '/media-library': () => <MediaLibraryPage />,
             '/templates': () => <TemplatesPage />,
             '/text-styles': () => <TextStylePage />,

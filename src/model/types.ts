@@ -291,6 +291,8 @@ export interface Sequence {
 }
 
 export interface Project {
+  /** 棚（作品の一覧）の中での名札。古い保存・もらったファイルには無いので、開くときに付ける。 */
+  id?: string;
   name: string;
   sequence: Sequence;
 }

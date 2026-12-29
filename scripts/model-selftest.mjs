@@ -2880,6 +2880,22 @@ eq('空文字', wrap('', 10), ['']);
   check('位置もまとめてそろえられる（見た目はそのまま）', moved.clips[0].y === 0.28 && moved.clips[1].y === 0.28 && moved.clips[1].text.color === '#222222');
 }
 
+{
+  // プロジェクトの棚
+  const P = await import('../src/model/projectShelf.ts');
+  const F = await import('../src/model/factory.ts');
+  const p = { ...F.createProject('あ'), id: 'p1' };
+  const v = p.sequence.tracks.find((t) => t.kind === 'video').id;
+  p.sequence = { ...p.sequence, clips: [{ ...F.baseClip('video', v), id: 'b', mediaId: 'M2', start: 4, duration: 6 }, { ...F.baseClip('video', v), id: 'a', mediaId: 'M1', start: 0, duration: 4 }] };
+  const m = P.metaOf(p, 1000);
+  check('棚の情報: 長さ・本数・頭の動画', m.seconds === 10 && m.clips === 2 && m.coverMedia === 'M1' && m.createdAt === 1000, JSON.stringify(m));
+  check('棚の情報: 作った日時は引き継ぐ', P.metaOf(p, 5000, m).createdAt === 1000 && P.metaOf(p, 5000, m).updatedAt === 5000);
+  check('新しいものが先', P.sortShelf([{ updatedAt: 1 }, { updatedAt: 3 }, { updatedAt: 2 }]).map((x) => x.updatedAt).join() === '3,2,1');
+  check('名前がぶつからない', P.freeName('動画', ['動画', '動画 2']) === '動画 3' && P.freeName(' ', []) === 'ショート動画');
+  const now = new Date(2026, 11, 29, 12, 0).getTime();
+  check('いつ触ったか', [P.whenLabel(now - 1000, now), P.whenLabel(now - 5 * 60000, now), P.whenLabel(now - 3 * 3600000, now), P.whenLabel(new Date(2026, 11, 1, 9, 5).getTime(), now), P.whenLabel(new Date(2025, 0, 2, 9, 5).getTime(), now)].join('|') === 'さっき|5 分前|3 時間前|12/1 09:05|2025/1/2 09:05');
+}
+
 let failed = 0;
 for (const r of results) {
   if (!r.ok) failed += 1;

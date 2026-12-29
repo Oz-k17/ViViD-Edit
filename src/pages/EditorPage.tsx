@@ -34,6 +34,7 @@ import {
 } from '../store/app';
 import { useEditor } from '../store/editor';
 import { isProjectFile, useOpenProject } from '../store/openProject';
+import { markEntered } from '../store/projects';
 import { Icon } from '../components/Icon';
 import { Hint } from '../components/Hint';
 import { TimelineDemo } from '../components/demos';
@@ -233,6 +234,8 @@ export default function EditorPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(markEntered, []);
+
   // 長い動画の下見の絵を、裏で作っておく（素材が増えたら、その分も）。
   useEffect(() => {
     ensureStrips();
@@ -330,7 +333,7 @@ export default function EditorPage() {
     // プロジェクトファイルは素材として入れずに、開く。何個あっても開けるのは 1 つ。
     const projectFile = files.find(isProjectFile);
     if (!projectFile) return;
-    const result = await openProject(projectFile, { confirmReplace: true });
+    const result = await openProject(projectFile);
     if (result.kind === 'warn') window.alert(result.text);
     else toast(result.text);
   };

@@ -24,6 +24,7 @@ import { ASPECT_PRESETS, type AspectKey, type Project, type Sequence } from '../
 import { migrateStorageKey } from './storage';
 import { hasSpareProject, loadSpareProject, saveProjectText } from './projectSave';
 import { scopedKey } from './profile';
+import { newProjectIdentity, readFromShelf, removeFromShelf, saveToShelf } from './projects';
 
 const HISTORY_LIMIT = 80;
 const COALESCE_MS = 700;
@@ -87,7 +88,7 @@ function reducer(state: State, action: Action): State {
       };
     }
     case 'load':
-      return { project: action.project, past: [], future: [], lastKey: null, lastAt: 0 };
+      return { project: identified(action.project), past: [], future: [], lastKey: null, lastAt: 0 };
     case 'project':
       return commit(state, { ...state.project, ...action.patch }, action.key);
     case 'aspect': {
@@ -123,6 +124,12 @@ interface EditorApi {
   /** 1 つ外へ出る（`all` ならいちばん外まで）。 */
   exitNest: (all?: boolean) => void;
   dispatch: Dispatch<Action>;
+  /** いまの作品を棚へ控えてから、別の作品に入れ替える。控えられなければ何もせず false。 */
+  replaceProject: (next: Project) => Promise<boolean>;
+  /** 棚の作品を開く。読めなければ false。 */
+  openProject: (id: string) => Promise<boolean>;
+  /** 棚から消す。いま開いている作品なら、新しい作品になる。 */
+  deleteProject: (id: string) => Promise<void>;
   /** よく使うので短縮版。 */
   apply: (fn: (sequence: Sequence) => Sequence, key?: string) => void;
   canUndo: boolean;
@@ -151,17 +158,22 @@ interface EditorApi {
 
 const EditorContext = createContext<EditorApi | null>(null);
 
+/** 棚の名札が無い作品（古い保存・もらったファイル・作りたて）に付ける。 */
+function identified(project: Project): Project & { id: string } {
+  return { ...project, id: project.id ?? newProjectIdentity() };
+}
+
 function restoreProject(): Project {
   try {
     const raw = localStorage.getItem(PROJECT_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Project;
-      if (parsed?.sequence?.tracks?.length) return parsed;
+      if (parsed?.sequence?.tracks?.length) return identified(parsed);
     }
   } catch {
     /* 壊れていたら作り直す */
   }
-  return createProject();
+  return identified(createProject());
 }
 
 export function EditorProvider({ children }: { children: ReactNode }) {
@@ -191,16 +203,22 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   const [cropTarget, setCropTarget] = useState<string | null>(null);
   const [cropRatio, setCropRatio] = useState<number | null>(null);
   const saveTimer = useRef<number | undefined>(undefined);
+  const projectRef = useRef(state.project);
+  projectRef.current = state.project;
 
   // localStorage に入りきらず、予備の置き場（IndexedDB）へ控えた作品は、開いたあとに読み込む（projectSave.ts）。
   // 読み終わるまでは控えない（空の作品で予備を上書きしないように）。
   const [waitingSpare, setWaitingSpare] = useState(() => hasSpareProject(PROJECT_KEY));
+  const waitingRef = useRef(waitingSpare);
+  waitingRef.current = waitingSpare;
   useEffect(() => {
     if (!waitingSpare) return;
     let alive = true;
+    const started = projectRef.current;
     void loadSpareProject(PROJECT_KEY)
       .then((text) => {
-        if (!alive || !text) return;
+        // 読んでいる間に別の作品を開いていたら、そちらを上書きしない。
+        if (!alive || !text || projectRef.current !== started) return;
         try {
           const parsed = JSON.parse(text) as Project;
           if (parsed?.sequence?.tracks?.length) dispatch({ type: 'load', project: parsed });
@@ -221,9 +239,34 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
       void saveProjectText(PROJECT_KEY, JSON.stringify(state.project));
+      void saveToShelf(identified(state.project));
     }, 400);
     return () => window.clearTimeout(saveTimer.current);
   }, [state.project, waitingSpare]);
+
+  // ---- 作品の切り替え。移る前に、いまの作品を棚へ控え終える（控えは少し遅れて走るので、待たないと直前の操作が消える）。
+  const replaceProject = useCallback(async (next: Project): Promise<boolean> => {
+    const current = projectRef.current;
+    if (!waitingRef.current && !(await saveToShelf(identified(current))) && current.sequence.clips.length > 0) return false;
+    setNestPath([]);
+    setSelectionState([]);
+    setMarksState({ markIn: null, markOut: null });
+    dispatch({ type: 'load', project: next });
+    return true;
+  }, []);
+  const openProject = useCallback(
+    async (id: string): Promise<boolean> => {
+      if (projectRef.current.id === id) return true;
+      const next = await readFromShelf(id).catch(() => null);
+      return next ? replaceProject(next) : false;
+    },
+    [replaceProject],
+  );
+  const deleteProject = useCallback(async (id: string) => {
+    // いま開いている作品なら、先に新しい作品へ移る（消したものが、控えで戻ってこないように）。
+    if (projectRef.current.id === id) dispatch({ type: 'load', project: createProject() });
+    await removeFromShelf(id);
+  }, []);
 
   const apply = useCallback((fn: (sequence: Sequence) => Sequence, key?: string) => {
     const path = pathRef.current;
@@ -285,6 +328,9 @@ export function EditorProvider({ children }: { children: ReactNode }) {
       enterNest,
       exitNest,
       dispatch,
+      replaceProject,
+      openProject,
+      deleteProject,
       apply,
       canUndo: state.past.length > 0,
       canRedo: state.future.length > 0,
@@ -304,7 +350,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
       markOut: marks.markOut,
       setMarks,
     }),
-    [state, sequence, nestPath, enterNest, exitNest, apply, selection, setSelection, toggleSelection, cropTarget, cropRatio, editMode, insertMode, marks, setMarks],
+    [state, sequence, nestPath, enterNest, exitNest, replaceProject, openProject, deleteProject, apply, selection, setSelection, toggleSelection, cropTarget, cropRatio, editMode, insertMode, marks, setMarks],
   );
 
   return <EditorContext.Provider value={value}>{children}</EditorContext.Provider>;

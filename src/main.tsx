@@ -8,6 +8,7 @@ import { audioGraph } from './engine/audio';
 import { fontRegistry } from './engine/fonts';
 import * as thumbstrip from './engine/thumbstrip';
 import { installMemoryGuards } from './engine/memory';
+import { startsAtShelf } from './store/projects';
 import * as factory from './model/factory';
 import { withWebmDuration } from './engine/webm';
 import { setCanvasFilterSupportForTest } from './engine/renderer';
@@ -60,6 +61,9 @@ function showRecoveredNotice() {
 }
 if ((window as unknown as { __vividRecovered?: boolean }).__vividRecovered) showRecoveredNotice();
 window.addEventListener('vivid-recovered', showRecoveredNotice);
+
+// 作品がある人は、どれを編集するかを選ぶ所から（store/projects.ts）。
+if (startsAtShelf()) window.location.replace('#/projects');
 
 const container = document.getElementById('root');
 if (!container) throw new Error('#root が見つかりません');

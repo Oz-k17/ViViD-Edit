@@ -32,7 +32,7 @@ export function ProjectDrop() {
         toast('動画や画像は、エディタの画面に落としてください');
         return;
       }
-      const result = await openRef.current(file, { confirmReplace: true });
+      const result = await openRef.current(file);
       if (result.kind === 'ok') navigate('/');
       if (result.kind === 'warn') window.alert(result.text);
       else toast(result.text);

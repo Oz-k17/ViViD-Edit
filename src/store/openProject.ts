@@ -8,7 +8,7 @@ import { adoptProjectAssets, parseProjectFile, ProjectFileError } from '../engin
 import { useEditor } from './editor';
 
 export interface OpenResult {
-  kind: 'ok' | 'warn' | 'cancel';
+  kind: 'ok' | 'warn';
   text: string;
 }
 
@@ -17,29 +17,24 @@ export function isProjectFile(file: Pick<File, 'name'>): boolean {
   return /\.json$/i.test(file.name);
 }
 
-/**
- * 開く手順。`confirmReplace` を付けると、編集中のものがあるときに、入れ替えてよいか先に聞く
- * （ドロップは手がすべっても起きるので。開くと「元に戻す」では戻れない）。
- */
-export function useOpenProject(): (file: File, options?: { confirmReplace?: boolean }) => Promise<OpenResult> {
-  const { project, dispatch } = useEditor();
+/** 開く手順。 */
+export function useOpenProject(): (file: File) => Promise<OpenResult> {
+  const { project, replaceProject } = useEditor();
   return useCallback(
-    async (file, options) => {
+    async (file) => {
       try {
         // 読めないファイルなら、聞く前に断る。
         const parsed = parseProjectFile(await file.text());
-        if (options?.confirmReplace && project.sequence.clips.length > 0) {
-          const ok = window.confirm(
-            `「${parsed.project.name}」を開きます。\nいま編集中の「${project.name}」と入れ替わり、元に戻せません。よろしいですか？\n\n残しておきたいときは「キャンセル」を押し、設定の「プロジェクトを書き出す」で先に保存してください。`,
-          );
-          if (!ok) return { kind: 'cancel', text: '開くのをやめました' };
-        }
         const added = await adoptProjectAssets(parsed);
-        dispatch({ type: 'load', project: parsed.project });
+        // 新しい作品として開く。いま編集中のものは、一覧（プロジェクト）に残る。
+        if (!(await replaceProject({ ...parsed.project, id: undefined }))) {
+          return { kind: 'warn', text: `いま編集中の「${project.name}」を控えられないので、開きませんでした。設定の「プロジェクトの受け渡し」でファイルに保存してから、もう一度開いてください。` };
+        }
         return {
           kind: parsed.localOnly.length > 0 ? 'warn' : 'ok',
           text:
             `「${parsed.project.name}」を開きました（素材 ${added} 個を追加）。` +
+            (project.sequence.clips.length > 0 ? ` 前の作品は「プロジェクト」にあります。` : '') +
             (parsed.localOnly.length > 0
               ? ` 元の人の端末にしか無い素材（${parsed.localOnly.join('・')}）は入っていないので、その部分は空になります。`
               : ''),
@@ -51,6 +46,6 @@ export function useOpenProject(): (file: File, options?: { confirmReplace?: bool
         };
       }
     },
-    [project, dispatch],
+    [project, replaceProject],
   );
 }

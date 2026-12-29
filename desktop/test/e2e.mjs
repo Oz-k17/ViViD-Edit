@@ -90,6 +90,13 @@ await step('起動', async () => {
   ok('文字起こしの部品が入っている。外側のファイルと無いものは 404', parts.join() === '200,200,200,404,404,404,404', parts.join());
 });
 
+/** 作品がある人は、選ぶ画面から始まる。いちばん新しいものを開く。 */
+const reopen = async () => {
+  const card = page.locator('.project-open').first();
+  await card.waitFor({ timeout: 15000 });
+  await card.click();
+};
+
 await step('取り込み', async () => {
   await page.waitForSelector('.getting-started', { timeout: 20000 });
   await page.locator('.getting-started input[type=file]').setInputFiles(path.join(here, 'sample.mp4'));
@@ -153,6 +160,7 @@ if (windows) {
     const leave = press('閉じる');
     ok('「閉じる」なら、書き出しをやめて終わる', leave.good && (await app.gone(20000)) && count() === had + 1, `${leave.text} ${count()}`);
     ({ app, page } = await launch());
+    await reopen();
     await until(async () => (await clipsOf(page)) > 0, 15000);
   });
 }
@@ -162,6 +170,7 @@ await step('開き直し', async () => {
   await page.waitForTimeout(2500);
   await app.close();
   ({ app, page } = await launch());
+  await reopen();
   await until(async () => (await clipsOf(page)) === count, 15000);
   ok('閉じて開き直しても、作品と素材が残っている', count > 0 && (await clipsOf(page)) === count, `${count} → ${await clipsOf(page)}`);
   const named = async () => (await page.locator('.tl-clip').allInnerTexts()).every((t) => t.includes('sample.mp4'));

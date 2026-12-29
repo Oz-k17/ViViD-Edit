@@ -4,6 +4,7 @@ import { useApp } from '../store/app';
 import { useOutputs } from '../store/outputs';
 
 const LINKS = [
+  { to: '/projects', label: 'プロジェクト', short: '作品', end: false },
   { to: '/', label: 'エディタ', short: 'エディタ', end: true },
   { to: '/media-library', label: '素材管理', short: '素材', end: false },
   { to: '/templates', label: 'テンプレート集', short: 'テンプレ', end: false },
