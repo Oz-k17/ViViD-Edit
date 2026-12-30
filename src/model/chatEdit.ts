@@ -9,7 +9,8 @@
 import { extractRange, unlockedTrackIds } from './editOps';
 import { textClip } from './factory';
 import { partnerOf } from './links';
-import { removeClips, splitAt, tracksOf } from './ops';
+import { splitAt, tracksOf } from './ops';
+import { deleteClips } from './rippleDelete';
 import { clipEnd, previewText, type Clip, type Sequence } from './types';
 
 export type ChatOpKind = 'cut_range' | 'split' | 'delete_clips' | 'add_text' | 'edit_text' | 'edit_clip';
@@ -189,7 +190,7 @@ export function applyPlan(sequence: Sequence, operations: ChatOp[]): ApplyResult
       case 'delete_clips': {
         const ids = (op.clip_ids ?? []).filter((id) => seq.clips.some((c) => c.id === id));
         if (ids.length === 0) { why('消すクリップが見つかりません'); break; }
-        seq = removeClips(seq, ids, op.ripple === true);
+        seq = deleteClips(seq, ids, op.ripple === true ? 'easy' : 'keep');
         done += 1;
         break;
       }

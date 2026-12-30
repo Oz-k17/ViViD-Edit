@@ -20,7 +20,8 @@ import { player } from '../engine/player';
 import { mediaRegistry } from '../engine/media';
 import { ensureStrips } from '../engine/thumbstrip';
 import { textClip } from '../model/factory';
-import { removeClips, splitAt, tracksOf } from '../model/ops';
+import { splitAt, tracksOf } from '../model/ops';
+import { deleteClips } from '../model/rippleDelete';
 import { addTextClip } from '../model/textBulk';
 import {
   PANEL_LIMITS,
@@ -255,8 +256,8 @@ export default function EditorPage() {
       playPause: () => player.toggle(),
       split: () => apply((seq) => splitAt(seq, player.time, selection)),
       addText,
-      delete: () => apply((seq) => removeClips(seq, selection, settings.uiMode === 'easy')),
-      rippleDelete: () => apply((seq) => removeClips(seq, selection, true)),
+      delete: () => apply((seq) => deleteClips(seq, selection, settings.uiMode === 'easy' ? 'easy' : 'keep')),
+      rippleDelete: () => apply((seq) => deleteClips(seq, selection, 'ripple')),
       undo: () => dispatch({ type: 'undo' }),
       redo: () => dispatch({ type: 'redo' }),
       stepBack: (event) => player.nudge(event.shiftKey ? -1 : -1 / (sequence.fps || 30)),

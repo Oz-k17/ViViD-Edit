@@ -3,7 +3,8 @@ import { EMOJI_FOLDER, formatTime, mediaRegistry } from '../../engine/media';
 import { player } from '../../engine/player';
 import { canvasFilterSupported, defaultCrop, unsupportedEffectTypes } from '../../engine/renderer';
 import { LOOK_PRESETS, SPEED_PRESETS, activeLook, applyLook, TEXT_PRESETS, TEXT_PRESET_GROUPS } from '../../presets';
-import { FPS_OPTIONS, nearestFpsOption, removeClips } from '../../model/ops';
+import { FPS_OPTIONS, nearestFpsOption } from '../../model/ops';
+import { deleteClips } from '../../model/rippleDelete';
 import { DEFAULT_TEXT, uid } from '../../model/factory';
 import { buildThreeBand, relayoutThreeBand } from '../../model/threeBand';
 import { useThreeBandLayouts } from './threeBandLayouts';
@@ -156,11 +157,11 @@ function InspectorBody() {
         >
           <Icon name="link" /> 繋ぐ（分割を戻す）
         </button>
-        <button type="button" className="wide" onClick={() => apply((seq) => removeClips(seq, selection, easy))}>
+        <button type="button" className="wide" onClick={() => apply((seq) => deleteClips(seq, selection, easy ? 'easy' : 'keep'))}>
           まとめて削除
         </button>
         {!easy && (
-          <button type="button" className="wide ghost" onClick={() => apply((seq) => removeClips(seq, selection, true))}>
+          <button type="button" className="wide ghost" onClick={() => apply((seq) => deleteClips(seq, selection, 'ripple'))}>
             まとめて詰めて削除（リップル削除）
           </button>
         )}
@@ -186,7 +187,7 @@ function InspectorBody() {
           <button type="button" onClick={() => player.seek(clip.start)}>
             頭出し
           </button>
-          <button type="button" className="danger" onClick={() => apply((seq) => removeClips(seq, [clip.id], easy))}>
+          <button type="button" className="danger" onClick={() => apply((seq) => deleteClips(seq, [clip.id], easy ? 'easy' : 'keep'))}>
             削除
           </button>
         </div>
@@ -2562,7 +2563,7 @@ function NestInspector({ clip, tab, setTab }: { clip: Clip; tab: TabKey; setTab:
           <button type="button" onClick={() => player.seek(clip.start)}>
             頭出し
           </button>
-          <button type="button" className="danger" onClick={() => apply((seq) => removeClips(seq, [clip.id], easy))}>
+          <button type="button" className="danger" onClick={() => apply((seq) => deleteClips(seq, [clip.id], easy ? 'easy' : 'keep'))}>
             削除
           </button>
         </div>

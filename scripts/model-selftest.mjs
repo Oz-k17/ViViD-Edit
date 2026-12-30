@@ -2971,6 +2971,45 @@ eq('空文字', wrap('', 10), ['']);
   check('AI に渡すのは、番号・時刻・名前・言葉だけ', A.adviceContent(recipe.lines.slice(0, 2), () => 'まりょ') === '0 [1:41-1:43] まりょ: ひとつめ\n1 [1:44-1:46] だれ');
 }
 
+{
+  // 詰めて削除: 時間ごと、重なっている同じ録画・音・字幕から抜く
+  const D = await import('../src/model/rippleDelete.ts');
+  const C = await import('../src/model/clipMaker.ts');
+  const F = await import('../src/model/factory.ts');
+  const O = await import('../src/model/ops.ts');
+  const { reconcileLinks } = await import('../src/model/links.ts');
+  const { TEXT_PRESETS } = await import('../src/presets.ts');
+  const st = (k) => TEXT_PRESETS.find((p) => p.key === k).text;
+  const L = (id, start, end, text) => ({ id, start, end, text, speaker: 'a', use: true, punch: null });
+  const three = C.buildClip(F.createSequence(), { media: { id: 'REC', width: 1920, height: 1080, hasAudio: true }, keep: [{ start: 0, end: 4 }, { start: 5, end: 9 }, { start: 10, end: 14 }], lines: [L('1', 1, 2, 'あ'), L('2', 6, 7, 'い'), L('3', 11, 12, 'う')], title: '題', comment: '', outro: '', bands: {}, volume: 1 }, { title: st('title'), card: st('card'), members: { a: st('member-rumi') }, plain: st('member-rumi') }).sequence;
+  const T = (s, name) => s.tracks.find((t) => t.name === name).id;
+  const show = (s, name) => s.clips.filter((c) => c.trackId === T(s, name)).sort((a, b) => a.start - b.start).map((c) => `${+c.start.toFixed(2)}-${+(c.start + c.duration).toFixed(2)}${c.text ? c.text.content : '@' + +c.sourceIn.toFixed(2)}`).join(' ');
+  const go = (s, ids, mode) => reconcileLinks(s, D.deleteClips(s, ids, mode));
+  const at = (s, name, t) => s.clips.find((c) => c.trackId === T(s, name) && c.start <= t && c.start + c.duration > t).id;
+  const whole = (s) => ['V1', 'V2', 'V3', 'A1'].every((n) => show(s, n) === '0-4@0 4-8@10') && show(s, '字幕') === '1-2あ 5-6う' && show(s, '見出し') === '0-8題';
+  for (const lane of ['V1', 'V2', 'V3', 'A1']) { const r = go(three, [at(three, lane, 5)], 'ripple'); check(`3 段の ${lane} を詰めて削除すると、3 段・音・字幕・見出しがそろって詰まる`, whole(r), ['V1', 'V2', 'V3', 'A1', '字幕', '見出し'].map((n) => show(r, n)).join(' | ')); }
+  check('かんたん表示の「削除」でも同じ', whole(go(three, [at(three, 'V2', 5)], 'easy')));
+  check('字幕を詰めて削除すると、その言葉の所が映像ごと切れる', (() => { const r = go(three, [at(three, '字幕', 5.5)], 'ripple'); return ['V1', 'V2', 'V3', 'A1'].every((n) => show(r, n) === '0-4@0 4-5@5 5-7@7 7-11@10') && show(r, '字幕') === '1-2あ 8-9う'; })(), show(go(three, [at(three, '字幕', 5.5)], 'ripple'), 'V2'));
+  check('かんたん表示で字幕を消しても、ほかの字幕と映像は動かない', (() => { const r = go(three, [at(three, '字幕', 5.5)], 'easy'); return show(r, '字幕') === '1-2あ 9-10う' && show(r, 'V2') === show(three, 'V2'); })());
+  check('見出しを詰めて削除しても、映像は消えない', show(go(three, [at(three, '見出し', 1)], 'ripple'), 'V2') === show(three, 'V2'));
+  check('ただの「削除」は、選んだ段だけ・穴を残す', (() => { const r = go(three, [at(three, 'V3', 5)], 'keep'); return show(r, 'V3') === '0-4@0 8-12@10' && show(r, 'V2') === show(three, 'V2'); })());
+  // 1 段だけ割って消しても、割っていない段も同じ所で切れる
+  const once = reconcileLinks(three, O.splitAt(three, 5, [at(three, 'V2', 5)]));
+  const linked = reconcileLinks(once, O.splitAt(once, 6, [at(once, 'V2', 6)]));
+  const part = go(linked, [at(linked, 'V2', 5.5)], 'ripple');
+  check('1 段だけ分割して消しても、全部の段が同じ所で切れる', ['V1', 'V3'].every((n) => show(part, n) === '0-4@0 4-5@5 5-7@7 7-11@10') && show(part, 'V2') === show(part, 'A1') && show(part, 'V2') === show(part, 'V1'), ['V1', 'V2', 'A1'].map((n) => show(part, n)).join(' | '));
+  // 差し込みと BGM
+  const base = F.createSequence(); const [a1, a2] = base.tracks.filter((t) => t.kind === 'video'); const [s1, s2] = base.tracks.filter((t) => t.kind === 'audio');
+  const mk = (id, track, kind, media, start, duration, more = {}) => ({ ...F.baseClip(kind, track.id), id, mediaId: media, start, duration, ...more });
+  const mixed = { ...base, clips: [mk('m1', a1, 'video', 'M', 0, 5, { linkId: 'l1', muted: true }), mk('n1', s1, 'audio', 'M', 0, 5, { linkId: 'l1' }), mk('m2', a1, 'video', 'M', 5, 5, { linkId: 'l2', muted: true, sourceIn: 20 }), mk('n2', s1, 'audio', 'M', 5, 5, { linkId: 'l2', sourceIn: 20 }), mk('ov', a2, 'video', 'X', 1, 2), mk('bgm', s2, 'audio', 'B', 0, 30)] };
+  const r1 = go(mixed, ['ov'], 'ripple'); check('本編の上の差し込みを消しても、本編は切れない', show(r1, a1.name) === '0-5@0 5-10@20' && !r1.clips.some((c) => c.id === 'ov'));
+  const r2 = go(mixed, ['m2'], 'ripple'); check('BGM は動かさない', show(r2, s2.name) === '0-30@0' && show(r2, a1.name) === '0-5@0');
+  const lock = { ...three, tracks: three.tracks.map((t) => (t.name === '見出し' ? { ...t, locked: true } : t)) };
+  check('ロックした段は動かさない', show(go(lock, [at(lock, 'V2', 5)], 'ripple'), '見出し') === '0-12題');
+  const marked = { ...three, markers: [{ id: 'a', time: 2, label: '' }, { id: 'b', time: 5, label: '' }, { id: 'c', time: 9, label: '' }] };
+  check('印も一緒に詰まる（消した所の印は消える）', go(marked, [at(marked, 'V2', 5)], 'ripple').markers.map((m) => m.id + m.time).join() === 'a2,c5');
+}
+
 let failed = 0;
 for (const r of results) {
   if (!r.ok) failed += 1;

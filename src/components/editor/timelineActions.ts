@@ -11,7 +11,8 @@ import {
 } from '../../model/editOps';
 import { nudgeByMode } from '../../model/editModes';
 import { copyClips, duplicateClips, pasteClips, type ClipBundle } from '../../model/clipboard';
-import { removeClips, splitAt } from '../../model/ops';
+import { splitAt } from '../../model/ops';
+import { deleteClips } from '../../model/rippleDelete';
 import { addMarker, nearestMarker } from '../../model/markers';
 import { uid } from '../../model/factory';
 import { useApp } from '../../store/app';
@@ -97,8 +98,8 @@ export function useTimelineActions() {
       /** 再生ヘッドの位置で分割（選んでいれば、選んだものだけ）。 */
       split: () => apply((seq) => splitAt(seq, player.time, selection)),
       /** 削除。「かんたん」では後ろを詰める（穴を残さない）。 */
-      remove: () => apply((seq) => removeClips(seq, selection, easy)),
-      rippleRemove: () => apply((seq) => removeClips(seq, selection, true)),
+      remove: () => apply((seq) => deleteClips(seq, selection, easy ? 'easy' : 'keep')),
+      rippleRemove: () => apply((seq) => deleteClips(seq, selection, 'ripple')),
       copy: () => {
         const bundle = copyClips(sequence, selection);
         if (!bundle) return;
@@ -109,7 +110,7 @@ export function useTimelineActions() {
         const bundle = copyClips(sequence, selection);
         if (!bundle) return;
         clipboard = bundle;
-        apply((seq) => removeClips(seq, selection, easy));
+        apply((seq) => deleteClips(seq, selection, easy ? 'easy' : 'keep'));
       },
       /** 再生ヘッドの位置へ貼る。「かんたん」と挿入配置のときは、上書きせず後ろを送る。 */
       paste: () => {

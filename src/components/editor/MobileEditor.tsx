@@ -1,7 +1,8 @@
 import { toLayout } from '../../engine/uiScale';
 import { useEffect, useRef, useState } from 'react';
 import { player } from '../../engine/player';
-import { removeClips, splitAt } from '../../model/ops';
+import { splitAt } from '../../model/ops';
+import { deleteClips, type DeleteMode } from '../../model/rippleDelete';
 import { useApp } from '../../store/app';
 import { useEditor } from '../../store/editor';
 import { Inspector } from './Inspector';
@@ -99,9 +100,9 @@ export function MobileEditor({
     apply((seq) => splitAt(seq, player.time, selection));
     toast('再生ヘッドの位置で分割しました');
   };
-  const remove = (ripple: boolean) => {
-    apply((seq) => removeClips(seq, selection, ripple));
-    toast(ripple ? '削除して、後ろを詰めました' : '削除しました');
+  const remove = (mode: DeleteMode) => {
+    apply((seq) => deleteClips(seq, selection, mode));
+    toast(mode !== 'keep' ? '削除して、後ろを詰めました' : '削除しました');
   };
 
   return (
@@ -129,7 +130,7 @@ export function MobileEditor({
           type="button"
           className="danger"
           disabled={selection.length === 0}
-          onClick={() => remove(easy)}
+          onClick={() => remove(easy ? 'easy' : 'keep')}
         >
           <Icon name="trash" />削除
         </button>
@@ -137,7 +138,7 @@ export function MobileEditor({
           <button
             type="button"
             disabled={selection.length === 0}
-            onClick={() => remove(true)}
+            onClick={() => remove('ripple')}
           >
             <Icon name="ripple-delete" />詰めて削除
           </button>
