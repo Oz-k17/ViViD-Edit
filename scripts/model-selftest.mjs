@@ -3010,6 +3010,27 @@ eq('空文字', wrap('', 10), ['']);
   check('印も一緒に詰まる（消した所の印は消える）', go(marked, [at(marked, 'V2', 5)], 'ripple').markers.map((m) => m.id + m.time).join() === 'a2,c5');
 }
 
+{
+  // 音を混ぜる区間: 離れた場面のあいだは読まない
+  const { sourceRuns } = await import('../src/model/audioRuns.ts');
+  const r = sourceRuns([{ from: 3600, to: 3606 }, { from: 5, to: 11 }, { from: 12, to: 14 }, { from: 7, to: 9 }, { from: 3608, to: 3610 }]);
+  check('近い所は続けて、離れた場面は分けて読む', JSON.stringify(r) === JSON.stringify({ runs: [{ from: 5, to: 14 }, { from: 3600, to: 3610 }], index: [1, 0, 0, 0, 1] }), JSON.stringify(r));
+  check('使う所が無ければ、読まない', sourceRuns([]).runs.length === 0);
+
+  // 確かめリストの音: 少しずつ渡しても、丸ごと渡したときと同じ
+  const K = await import('../src/model/checks.ts');
+  const sr = 48000; const n = sr * 9 + 1234;
+  const make = (seed) => Float32Array.from({ length: n }, (_, i) => { const t = i / sr; if (t > 3.2 && t < 5.9) return 0; const v = 0.02 * Math.sin(i * 0.05 + seed); return (t > 7 && t < 7.001) || (t > 8.4 && t < 8.402) ? 1 : v; });
+  const ch = [make(0), make(1)];
+  const whole = K.audioChecks(ch, sr);
+  for (const step of [617, 48000, 100000]) {
+    const c = K.createAudioChecker(sr);
+    for (let at = 0; at < n; at += step) { const len = Math.min(step, n - at); c.push(ch.map((x) => x.subarray(at, at + len)), len); }
+    check(`確かめリストの音は、${step} 標本ずつ渡しても同じ`, JSON.stringify(c.finish()) === JSON.stringify(whole), JSON.stringify(whole.map((x) => [x.kind, x.time])));
+  }
+  check('無音・静かな頭・音割れが見つかっている', whole.map((x) => x.kind).join() === 'quietStart,silence,clipping,clipping', whole.map((x) => x.kind).join());
+}
+
 let failed = 0;
 for (const r of results) {
   if (!r.ok) failed += 1;

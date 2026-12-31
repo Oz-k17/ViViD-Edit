@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import { textMeasurer } from '../../engine/checkMeasure';
 import { formatTime } from '../../engine/media';
-import { renderAudioMix, sampleGrayFrames } from '../../engine/offline-export';
+import { sampleGrayFrames, streamAudioMix } from '../../engine/offline-export';
 import { player } from '../../engine/player';
-import { audioChecks, motionChecks, motionSampleTimes, timelineChecks, type CheckItem } from '../../model/checks';
+import { createAudioChecker, motionChecks, motionSampleTimes, timelineChecks, type AudioChecker, type CheckItem } from '../../model/checks';
 import { removeMarker } from '../../model/markers';
 import { sequenceDuration } from '../../model/ops';
 import type { Sequence } from '../../model/types';
@@ -34,14 +34,15 @@ export function CheckList({ sequence, onJump }: { sequence: Sequence; onJump: ()
       // 頭の動きも、ここで一緒に見る（コマを取り出すので、文字の確かめより重い）。音が無い作品でも見る。
       const frames = await sampleGrayFrames(sequence, motionSampleTimes(duration)).catch(() => null);
       const motion = frames ? motionChecks(frames, duration) : [];
-      const mix = await renderAudioMix(sequence, duration);
-      if (!mix) {
+      // 混ぜながら調べて、混ぜた音はすぐ捨てる（全体を 1 本にすると、10 分で 500MB ほどになる）。
+      let checker: AudioChecker | null = null;
+      const heard = await streamAudioMix(sequence, duration, (channels, frames, rate) => (checker ??= createAudioChecker(rate)).push(channels, frames));
+      if (!heard) {
         setAudio(motion);
         setAudioState(frames ? 'idle' : 'failed');
         return;
       }
-      const channels = Array.from({ length: mix.numberOfChannels }, (_, i) => mix.getChannelData(i));
-      setAudio([...audioChecks(channels, mix.sampleRate), ...motion]);
+      setAudio([...((checker as AudioChecker | null)?.finish() ?? []), ...motion]);
       setAudioState('idle');
     } catch {
       setAudioState('failed');

@@ -383,31 +383,69 @@ export const AUDIO_CHECK = {
   clipRun: 3,
 };
 
-/**
- * 音の穴（長い無音・頭が静か・音割れ）。`channels` は書き出しと同じ混ぜ方の波形。
- * 音割れは近いものを 1 つにまとめ、多すぎるときは最初の数か所だけ出す。
- */
+/** 音を少しずつ受け取って、音の穴（長い無音・頭が静か・音割れ）を調べる。渡した列は、返ったあと使い回してよい。 */
+export interface AudioChecker {
+  push(channels: Float32Array[], length: number): void;
+  finish(): CheckItem[];
+}
+
+/** 書き出しと同じ混ぜ方の波形を、丸ごと渡して調べる。 */
 export function audioChecks(channels: Float32Array[], sampleRate: number, maxClipping = 5): CheckItem[] {
-  const items: CheckItem[] = [];
-  if (channels.length === 0 || channels[0].length === 0) return items;
-  const length = channels[0].length;
+  if (channels.length === 0 || channels[0].length === 0) return [];
+  const checker = createAudioChecker(sampleRate, maxClipping);
+  checker.push(channels, channels[0].length);
+  return checker.finish();
+}
+
+/** 音割れは近いものを 1 つにまとめ、多すぎるときは最初の数か所だけ出す。 */
+export function createAudioChecker(sampleRate: number, maxClipping = 5): AudioChecker {
   const hop = Math.max(1, Math.round(sampleRate * AUDIO_CHECK.window));
-  const windows = Math.ceil(length / hop);
-  const levels = new Float32Array(windows);
-  for (let w = 0; w < windows; w++) {
-    let sum = 0;
-    let count = 0;
-    const end = Math.min(length, (w + 1) * hop);
-    for (const ch of channels) {
-      for (let i = w * hop; i < end; i++) {
-        sum += ch[i] * ch[i];
-        count++;
-      }
-    }
+  const levels: number[] = [];
+  const clips: number[] = [];
+  let length = 0;
+  let sum = 0;
+  let count = 0;
+  let inHop = 0;
+  let run = 0;
+  const closeHop = () => {
     const rms = Math.sqrt(sum / Math.max(1, count));
-    levels[w] = rms > 0 ? 20 * Math.log10(rms) : -Infinity;
-  }
-  const total = length / sampleRate;
+    levels.push(rms > 0 ? 20 * Math.log10(rms) : -Infinity);
+    sum = 0;
+    count = 0;
+    inHop = 0;
+  };
+  return {
+    push(channels, frames) {
+      for (let i = 0; i < frames; i++) {
+        let peak = 0;
+        for (const ch of channels) {
+          const v = ch[i];
+          sum += v * v;
+          count++;
+          peak = Math.max(peak, Math.abs(v));
+        }
+        if (peak >= AUDIO_CHECK.clipLevel) {
+          run++;
+          if (run === AUDIO_CHECK.clipRun) {
+            const t = (length + i - run + 1) / sampleRate;
+            if (clips.length === 0 || t - clips[clips.length - 1] > 1) clips.push(t);
+          }
+        } else run = 0;
+        if (++inHop === hop) closeHop();
+      }
+      length += frames;
+    },
+    finish() {
+      if (inHop > 0) closeHop();
+      return length > 0 ? audioHoles(levels, clips, length / sampleRate, maxClipping) : [];
+    },
+  };
+}
+
+/** 測った列から、知らせを作る。 */
+function audioHoles(levels: number[], clips: number[], total: number, maxClipping: number): CheckItem[] {
+  const items: CheckItem[] = [];
+  const windows = levels.length;
 
   // 長い無音
   let quietFrom = -1;
@@ -450,19 +488,6 @@ export function audioChecks(channels: Float32Array[], sampleRate: number, maxCli
   }
 
   // 音割れ
-  const clips: number[] = [];
-  let run = 0;
-  for (let i = 0; i < length; i++) {
-    let peak = 0;
-    for (const ch of channels) peak = Math.max(peak, Math.abs(ch[i]));
-    if (peak >= AUDIO_CHECK.clipLevel) {
-      run++;
-      if (run === AUDIO_CHECK.clipRun) {
-        const t = (i - run + 1) / sampleRate;
-        if (clips.length === 0 || t - clips[clips.length - 1] > 1) clips.push(t);
-      }
-    } else run = 0;
-  }
   for (const t of clips.slice(0, maxClipping)) {
     items.push({
       kind: 'clipping',

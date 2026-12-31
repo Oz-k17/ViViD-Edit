@@ -40,6 +40,7 @@ import {
 import { VIDEO_INPUT_FORMATS } from './formats';
 import type { LoudnessTrack } from '../analysis/audio/loudness';
 import { createAudioMeter, type AudioMeter, type LevelBlocks } from '../model/audioMeter';
+import { sourceRuns } from '../model/audioRuns';
 import { createMonoResampler, type MonoResampler } from '../model/resample';
 import { ZipWriter } from './zip';
 import { mediaRegistry } from './media';
@@ -733,23 +734,18 @@ export async function createAudioMixer(sequence: Sequence, duration: number): Pr
       pieces.push({ job, a0, a1, offset: job.sourceOffset + (a0 - job.at) * job.speed });
     }
 
-    // 素材ごとに、この区間で鳴らす範囲だけをデコードする。
-    const need = new Map<string, { from: number; to: number }>();
-    for (const { job, offset, a0, a1 } of pieces) {
-      if (job.loop) continue;
-      const to = offset + (a1 - a0) * job.speed;
-      const n = need.get(job.mediaId);
-      if (!n) need.set(job.mediaId, { from: offset, to });
-      else {
-        n.from = Math.min(n.from, offset);
-        n.to = Math.max(n.to, to);
+    // 素材ごとに、この区間で鳴らす範囲だけをデコードする。離れた場面のあいだは読まない（model/audioRuns.ts）。
+    const byMedia = new Map<string, Piece[]>();
+    for (const piece of pieces) if (!piece.job.loop) byMedia.set(piece.job.mediaId, [...(byMedia.get(piece.job.mediaId) ?? []), piece]);
+    const decoded = new Map<Piece, { buffer: AudioBuffer; start: number } | null>();
+    for (const [mediaId, list] of byMedia) {
+      const { runs, index } = sourceRuns(list.map(({ job, offset, a0, a1 }) => ({ from: offset, to: offset + (a1 - a0) * job.speed })));
+      for (const [k, range] of runs.entries()) {
+        // 範囲の前後に余白を持たせる（コマの区切りで端が欠けないように）。手前は長めに取る:
+        // 圧縮音声は途中から読み始めると、最初の数十ミリ秒はデコーダの状態が整わず、継ぎ目で小さなプチ音になる。
+        const audio = await decodeAssetAudioRange(mediaId, range.from - AUDIO_PREROLL_SECONDS, range.to + 0.1);
+        list.forEach((piece, i) => index[i] === k && decoded.set(piece, audio));
       }
-    }
-    const decoded = new Map<string, { buffer: AudioBuffer; start: number } | null>();
-    for (const [mediaId, range] of need) {
-      // 範囲の前後に余白を持たせる（コマの区切りで端が欠けないように）。手前は長めに取る:
-      // 圧縮音声は途中から読み始めると、最初の数十ミリ秒はデコーダの状態が整わず、継ぎ目で小さなプチ音になる。
-      decoded.set(mediaId, await decodeAssetAudioRange(mediaId, range.from - AUDIO_PREROLL_SECONDS, range.to + 0.1));
     }
     for (const { job } of pieces) {
       if (job.loop && !wholeCache.has(job.mediaId)) {
@@ -758,8 +754,9 @@ export async function createAudioMixer(sequence: Sequence, duration: number): Pr
       }
     }
 
-    for (const { job, a0, a1, offset: rawOffset } of pieces) {
-      const audio = job.loop ? wholeCache.get(job.mediaId) : decoded.get(job.mediaId);
+    for (const piece of pieces) {
+      const { job, a0, a1, offset: rawOffset } = piece;
+      const audio = job.loop ? wholeCache.get(job.mediaId) : decoded.get(piece);
       if (!audio) continue;
       const { buffer } = audio;
       const speed = job.speed;
@@ -823,6 +820,52 @@ export async function renderAudioMix(sequence: Sequence, duration: number): Prom
   } finally {
     mixer.dispose();
   }
+}
+
+/**
+ * 書き出しと同じ混ぜ方の音を、区間ごとに作っては渡す。渡し終えた区間はすぐ手放すので、長くてもメモリは区間ぶん。
+ * 音が無ければ false。`cancelled` で途中でやめたときは null。
+ */
+export async function streamAudioMix(
+  sequence: Sequence,
+  duration: number,
+  handle: (channels: Float32Array[], frames: number, sampleRate: number) => void,
+  options: { onProgress?: (ratio: number) => void; cancelled?: () => boolean } = {},
+): Promise<boolean | null> {
+  const mixer = await createAudioMixer(sequence, duration);
+  if (!mixer) return false;
+  try {
+    const step = AUDIO_SEGMENT_SECONDS * SAMPLE_RATE;
+    for (let from = 0; from < mixer.length; from += step) {
+      if (options.cancelled?.()) return null;
+      const count = Math.min(step, mixer.length - from);
+      const mix = await mixer.renderSegment(from, count);
+      handle(Array.from({ length: mix.numberOfChannels }, (_, c) => mix.getChannelData(c)), count, mix.sampleRate);
+      options.onProgress?.((from + count) / mixer.length);
+    }
+    return true;
+  } finally {
+    mixer.dispose();
+  }
+}
+
+/** 書き出しと同じ混ぜ方の音を、混ぜながら測る（まとめたクリップの間を詰める）。音が無い・中止したら null。 */
+export async function measureMix(
+  sequence: Sequence,
+  duration: number,
+  options: { onProgress?: (ratio: number) => void; cancelled?: () => boolean } = {},
+): Promise<{ track: LoudnessTrack; blocks: LevelBlocks } | null> {
+  const got: { meter: AudioMeter | null } = { meter: null };
+  const done = await streamAudioMix(
+    sequence,
+    duration,
+    (channels, frames, sampleRate) => {
+      got.meter ??= createAudioMeter(sampleRate, channels.length);
+      got.meter.push(channels, frames);
+    },
+    options,
+  );
+  return done && got.meter ? got.meter.finish() : null;
 }
 
 /** ミックス済みの音を、出力へ渡せる長さに切り出す。 */

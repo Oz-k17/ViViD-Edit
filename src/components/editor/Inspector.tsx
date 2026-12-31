@@ -14,7 +14,7 @@ import { NestHighlights } from './NestHighlights';
 import { captureKit } from '../../model/kit';
 import { goldenBands } from '../../model/layout';
 import { cutRanges, removeRanges, removeRangesInNest, type TimeRange } from '../../model/tempo';
-import { renderAudioMix } from '../../engine/offline-export';
+import { measureMix, renderAudioMix } from '../../engine/offline-export';
 import { usedSourceRange } from '../../model/analysisEdits';
 import { analyzeLoudness, type LoudnessTrack } from '../../analysis/audio/loudness';
 import { tempoPlan, voiceFeatures, type FeatureTrack } from '../../engine/tempoPlan';
@@ -2405,10 +2405,18 @@ function TempoSection({ clip }: { clip: Clip }) {
       if (isNest) {
         // 書き出しと同じ混ぜ方で、このまとめたクリップの中身だけの音を作る。
         const alone = flattenNests({ ...sequence, clips: [{ ...clip, start: 0 }] });
-        const mix = await renderAudioMix(alone, clip.duration);
-        if (!mix) throw new Error('mix');
-        const track = analyzeLoudness(mix);
-        setMeasured({ key, track, offset: 0, nested: clip.nested, features: withVoice ? voiceFeatures(mix, track) : null });
+        if (withVoice) {
+          // 声らしさは標本を行き来して調べるので、丸ごと混ぜる。
+          const mix = await renderAudioMix(alone, clip.duration);
+          if (!mix) throw new Error('mix');
+          const track = analyzeLoudness(mix);
+          setMeasured({ key, track, offset: 0, nested: clip.nested, features: voiceFeatures(mix, track) });
+        } else {
+          // 音の大きさだけなら、30 秒ずつ混ぜながら測る（丸ごと混ぜると、20 分で 1GB ほど膨らむ）。
+          const heard = await measureMix(alone, clip.duration);
+          if (!heard) throw new Error('mix');
+          setMeasured({ key, track: heard.track, offset: 0, nested: clip.nested, features: null });
+        }
         setState('idle');
         return;
       }
