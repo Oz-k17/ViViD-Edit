@@ -1,9 +1,6 @@
 import { useRef, useState } from 'react';
 import { assetHasSound, mediaRegistry } from '../../engine/media';
-import { clipFromAsset } from '../../model/factory';
-import { placeWithSound } from '../../model/links';
-import { adoptSourceFps, tracksOf } from '../../model/ops';
-import { clipEnd } from '../../model/types';
+import { placeAssets } from '../../model/placeAssets';
 import { useEditor } from '../../store/editor';
 import { Icon } from '../Icon';
 import { ClipMakerDialog } from './ClipMakerDialog';
@@ -51,22 +48,7 @@ export function GettingStarted({ onPlaced }: { onPlaced: () => void }) {
   /** 素材を、タイムラインの頭から順に並べる（映像と音はつないで）。 */
   const place = (added: MediaAsset[]) => {
     if (added.length === 0) return;
-    apply((seq) => {
-      let next = seq;
-      for (const kind of ['video', 'audio'] as const) {
-        const group = added.filter((a) => (a.kind === 'audio' ? 'audio' : 'video') === kind);
-        const track = tracksOf(next, kind)[0];
-        if (group.length === 0 || !track) continue;
-        let at = 0;
-        const clips = group.map((asset) => {
-          const clip = clipFromAsset(asset, track.id, at);
-          at = clipEnd(clip);
-          return clip;
-        });
-        next = placeWithSound(adoptSourceFps(next, group[0].fps), clips, false, assetHasSound);
-      }
-      return next;
-    });
+    apply((seq) => placeAssets(seq, added, assetHasSound));
     // 動画を並べたら、そのまま「おまかせで仕上げる」へ（道具の並んだ画面に、いきなり放り出さない）。
     if (added.some((a) => a.kind === 'video')) onPlaced();
   };

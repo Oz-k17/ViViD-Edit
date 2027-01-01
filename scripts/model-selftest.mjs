@@ -607,6 +607,20 @@ eq('空文字', wrap('', 10), ['']);
     { clipId: ids[0], keep: [{ start: 0, end: 5 }, { start: 8, end: 20 }], volume: 1.5 },
     { clipId: ids[1], keep: [{ start: 1, end: 4 }, { start: 6, end: 10 }], volume: 0.8 },
   ];
+  {
+    // BGM を声より小さく
+    const song = (id, start, duration, more = {}) => ({ ...F.baseClip('audio', a2.id), id, mediaId: id, start, duration, ...more });
+    const withMusic = { ...two, clips: [...two.clips, song('bgm', 0, 60), song('se', 2, 1.5), song('後ろ', 40, 20), song('消音', 0, 30, { muted: true })] };
+    eqj('BGM とみなすのは、動画の間に鳴る短くない音だけ（つないだ音・効果音・消音は触らない）', A.musicTargets(withMusic).map((c) => c.id), ['bgm']);
+    eqj('ロックした段の BGM は触らない', A.musicTargets({ ...withMusic, tracks: withMusic.tracks.map((t) => (t.id === a2.id ? { ...t, locked: true } : t)) }), []);
+    const v = A.musicVolume(1, -12, -14);
+    check('声より 18 LU 小さくなる（わずかに下へ丸める）', near(-12 + 20 * Math.log10(v), -14 - A.MUSIC_BELOW_VOICE_LU, 0.6) && -12 + 20 * Math.log10(v) <= -32, String(v));
+    check('自分で下げてある BGM は、大きく戻さない', A.musicVolume(0.05, -12, -14) === null && A.musicVolume(1, -40, -14) === null && A.musicVolume(1, null, -14) === null);
+    const m = A.applyFinish(withMusic, plans, opt({ music: new Map([['bgm', 0.1]]) }), sizeOf);
+    const after = m.sequence.clips.find((c) => c.id === 'bgm');
+    check('BGM の音量だけが変わり、映像の終わりで切れる', m.quietedMusic === 1 && after.volume === 0.1 && near(after.duration, 24) && m.sequence.clips.find((c) => c.id === 'se').volume === 1 && m.levelled === 2, JSON.stringify([m.quietedMusic, after.volume, after.duration]));
+    check('BGM が無ければ、いままでどおり', A.applyFinish(two, plans, opt(), sizeOf).quietedMusic === 0);
+  }
   const r = A.applyFinish(two, plans, opt({ title: ' 大逆転 ' }), sizeOf);
   check('2 本とも間を詰める（3 か所・6 秒）', r.cuts === 3 && near(r.removed, 6) && near(end(r.sequence), 24), `${r.cuts} ${r.removed} ${end(r.sequence)}`);
   const vids = r.sequence.clips.filter((c) => c.kind === 'video').sort((a, b) => a.start - b.start);
@@ -3029,6 +3043,21 @@ eq('空文字', wrap('', 10), ['']);
     check(`確かめリストの音は、${step} 標本ずつ渡しても同じ`, JSON.stringify(c.finish()) === JSON.stringify(whole), JSON.stringify(whole.map((x) => [x.kind, x.time])));
   }
   check('無音・静かな頭・音割れが見つかっている', whole.map((x) => x.kind).join() === 'quietStart,silence,clipping,clipping', whole.map((x) => x.kind).join());
+}
+
+{
+  // 動画と BGM を一緒に選んだとき
+  const { placeAssets } = await import('../src/model/placeAssets.ts');
+  const F = await import('../src/model/factory.ts');
+  const V = (id, duration) => ({ id, kind: 'video', duration });
+  const A = (id, duration) => ({ id, kind: 'audio', duration });
+  const show = (s) => s.clips.map((c) => `${c.kind}:${c.mediaId}@${c.start}+${c.duration}${c.linkId ? 'つ' : ''}`).sort().join(' ');
+  const one = placeAssets(F.createSequence(), [A('曲', 40), V('録画', 120)], () => true);
+  check('BGM を一緒に選んでも、動画の頭が削れない', show(one) === ['audio:曲@0+40', 'audio:録画@0+120つ', 'video:録画@0+120つ'].sort().join(' '), show(one));
+  check('BGM は、動画の音と別の段', one.clips.find((c) => c.mediaId === '曲').trackId !== one.clips.find((c) => c.kind === 'audio' && c.linkId).trackId);
+  const two = placeAssets(F.createSequence(), [V('あ', 5), V('い', 7), A('曲1', 3), A('曲2', 4)], () => true);
+  check('何本でも、種類ごとに頭から並ぶ', show(two) === ['audio:曲1@0+3', 'audio:曲2@3+4', 'audio:あ@0+5つ', 'audio:い@5+7つ', 'video:あ@0+5つ', 'video:い@5+7つ'].sort().join(' '), show(two));
+  check('音だけを選んだときも並ぶ', show(placeAssets(F.createSequence(), [A('曲', 9)], () => true)) === 'audio:曲@0+9');
 }
 
 let failed = 0;

@@ -24,6 +24,8 @@ export type FinishLook = 'cover' | 'blur' | 'three';
 export interface FinishChoices {
   tempo: boolean;
   level: boolean;
+  /** BGM を声より小さくする。古い設定には無い（無ければ、する）。 */
+  music?: boolean;
   look: FinishLook;
 }
 
@@ -37,6 +39,8 @@ export interface FinishPlan {
 }
 
 export interface FinishOptions {
+  /** BGM の音量（クリップの id → 倍率）。 */
+  music?: Map<string, number>;
   look: FinishLook;
   /** 3 段のときの切り抜き位置。無ければ中心から。 */
   bands?: Partial<KitBands>;
@@ -54,6 +58,8 @@ export interface FinishResult {
   removed: number;
   /** 音量を変えたクリップの数。 */
   levelled: number;
+  /** 声より小さくした BGM の数。 */
+  quietedMusic: number;
   look: FinishLook;
   titled: boolean;
   /** 映像の終わりに合わせて短くした音（BGM）の数。 */
@@ -72,6 +78,35 @@ const isPortrait = (s: Sequence) => s.height > s.width;
 export function finishTargets(sequence: Sequence): Clip[] {
   const locked = new Set(sequence.tracks.filter((t) => t.locked).map((t) => t.id));
   return sequence.clips.filter((c) => c.kind === 'video' && !!c.mediaId && !locked.has(c.trackId)).sort((a, b) => a.start - b.start);
+}
+
+/**
+ * BGM を、声より何 LU 小さくするか。
+ * WCAG 1.4.7（聞き取りやすさの基準。AAA）は「背景の音は声より 20 dB 以上小さく」。聞こえにくい人向けの厳しめの線なので、
+ * 曲の雰囲気が残るよう、わずかに大きくしてある。
+ */
+export const MUSIC_BELOW_VOICE_LU = 18;
+/** これより短い音は効果音とみなして触らない（秒）。 */
+const MUSIC_MIN_SECONDS = 10;
+
+/** BGM らしい音: 映像とつないでいない、動画の間に鳴る、短くない音のクリップ。 */
+export function musicTargets(sequence: Sequence): Clip[] {
+  const off = new Set(sequence.tracks.filter((t) => t.locked || t.muted).map((t) => t.id));
+  const videos = finishTargets(sequence);
+  return sequence.clips.filter(
+    (c) => c.kind === 'audio' && !c.linkId && !c.muted && !!c.mediaId && !off.has(c.trackId) && c.duration >= MUSIC_MIN_SECONDS && videos.some((v) => v.start < endOf(c) && c.start < endOf(v)),
+  );
+}
+
+/**
+ * BGM の音量。`lufs` はもとの大きさ（倍率 1 のとき）、`voice` は仕上げたあとの声の大きさ。
+ * もう十分に小さければ null（大きくはしない。自分で下げてあるものを戻さない）。
+ */
+export function musicVolume(current: number, lufs: number | null, voice: number | null): number | null {
+  if (lufs === null || voice === null || !(current > 0)) return null;
+  const target = voice - MUSIC_BELOW_VOICE_LU;
+  if (lufs + 20 * Math.log10(current) <= target + 0.5) return null;
+  return Math.max(0.01, Math.floor(10 ** ((target - lufs) / 20) * 100) / 100);
 }
 
 /** そのクリップの音を鳴らしている側（つないだ音があればそちら）。 */
@@ -108,6 +143,7 @@ export function applyFinish(sequence: Sequence, plans: FinishPlan[], options: Fi
   let cuts = 0;
   let removed = 0;
   let levelled = 0;
+  let quietedMusic = 0;
 
   // 音量と見せ方は、切る前に入れる（詰めて分かれたかけらは、ここから写される）。
   const volumes = new Map<string, number>();
@@ -118,6 +154,12 @@ export function applyFinish(sequence: Sequence, plans: FinishPlan[], options: Fi
     if (Math.abs(sound.volume - plan.volume) > 0.005) levelled += 1;
     volumes.set(clip.id, plan.volume);
     volumes.set(sound.id, plan.volume);
+  }
+  for (const [id, volume] of options.music ?? []) {
+    const clip = seq.clips.find((c) => c.id === id);
+    if (!clip || Math.abs(clip.volume - volume) <= 0.005) continue;
+    volumes.set(id, volume);
+    quietedMusic += 1;
   }
   seq = {
     ...seq,
@@ -196,7 +238,7 @@ export function applyFinish(sequence: Sequence, plans: FinishPlan[], options: Fi
     seq = { ...seq, clips };
   }
 
-  return { sequence: seq, cuts, removed, levelled, look, titled, trimmedMusic };
+  return { sequence: seq, cuts, removed, levelled, quietedMusic, look, titled, trimmedMusic };
 }
 
 /**

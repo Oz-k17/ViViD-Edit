@@ -3,7 +3,7 @@ import { measureFinish } from '../../engine/autoFinish';
 import { assetHasSound, mediaRegistry } from '../../engine/media';
 import { player } from '../../engine/player';
 import { checkWhisper } from '../../engine/transcribe';
-import { applyFinish, availableLooks, finishTargets, type FinishLook, type FinishResult } from '../../model/autoFinish';
+import { applyFinish, availableLooks, finishTargets, musicTargets, type FinishLook, type FinishResult } from '../../model/autoFinish';
 import { titleOf } from '../../model/batchExport';
 import { uid } from '../../model/factory';
 import { flattenNests } from '../../model/nest';
@@ -51,6 +51,7 @@ function summaryOf(result: FinishResult, asked: { tempo: boolean; level: boolean
     if (!measured) lines.push('声の大きさは、測れる音が無かったのでそのままです');
     else lines.push(result.levelled > 0 ? '声の大きさを、ショート動画に合う大きさにそろえました' : '声の大きさは、もうそろっていました');
   }
+  if (result.quietedMusic > 0) lines.push('BGM を、声が聞き取りやすい大きさまで下げました');
   if (result.look === 'blur') lines.push('左右が切れないように全体を映し、余白をぼかしで埋めました');
   if (result.look === 'three') lines.push('縦 3 段（見出し・本編・顔）に組みました');
   if (result.titled) lines.push('見出しを入れました');
@@ -79,6 +80,8 @@ export function AutoFinishDialog({ onClose, onExport }: { onClose: () => void; o
   const saved = settings.finish;
   const [tempo, setTempo] = useState((saved?.tempo ?? true) && !hasCaptions);
   const [level, setLevel] = useState(saved?.level ?? true);
+  const hasMusic = hasSound && musicTargets(sequence).some((c) => assetHasSound(c.mediaId));
+  const [music, setMusic] = useState(saved?.music ?? true);
   // 自分の型を作ってある人は、いつもの 3 段で始める。
   const [look, setLook] = useState<FinishLook>(saved?.look ?? (kits ? 'three' : 'cover'));
   const [layoutValue, setLayoutValue] = useState(layouts.defaultValue);
@@ -97,7 +100,7 @@ export function AutoFinishDialog({ onClose, onExport }: { onClose: () => void; o
   }, []);
 
   const shownLook = looks.includes(look) ? look : 'cover';
-  const nothing = !(tempo && hasSound) && !(level && hasSound) && shownLook === 'cover' && !title.trim();
+  const nothing = !(tempo && hasSound) && !(level && hasSound) && !(music && hasMusic) && shownLook === 'cover' && !title.trim();
 
   const run = async () => {
     cancelRef.current = false;
@@ -108,11 +111,12 @@ export function AutoFinishDialog({ onClose, onExport }: { onClose: () => void; o
       finish: {
         tempo: hasSound && !hasCaptions ? tempo : (saved?.tempo ?? true),
         level: hasSound ? level : (saved?.level ?? true),
+        music: hasMusic ? music : (saved?.music ?? true),
         look: looks.includes(look) ? look : (saved?.look ?? look),
       },
     });
     try {
-      const measured = await measureFinish(sequence, { tempo: tempo && hasSound, level: level && hasSound }, (d, total, ratio) => setBusy({ done: d, total, ratio }), () => cancelRef.current);
+      const measured = await measureFinish(sequence, { tempo: tempo && hasSound, level: level && hasSound, music: music && hasMusic }, (d, total, ratio) => setBusy({ done: d, total, ratio }), () => cancelRef.current);
       if (!measured) return;
       const layout = layouts.resolve(layoutValue);
       if (shownLook === 'three') layouts.remember(layoutValue);
@@ -123,6 +127,7 @@ export function AutoFinishDialog({ onClose, onExport }: { onClose: () => void; o
         title,
         titleStyle: (shownLook === 'three' && layout.title) || preset,
         nestId: uid('cl'),
+        music: measured.music,
       };
       const result = applyFinish(sequence, measured.plans, options, sizeOf);
       apply(() => result.sequence);
@@ -223,6 +228,7 @@ export function AutoFinishDialog({ onClose, onExport }: { onClose: () => void; o
                 <Toggle label="しゃべっていない間を詰める" checked={tempo} disabled={!!busy} onChange={setTempo} />
                 {hasCaptions && tempo && <p className="muted small">字幕がもう入っています。間を詰めると、字幕の位置がずれます。</p>}
                 <Toggle label="声の大きさをそろえる" checked={level} disabled={!!busy} onChange={setLevel} />
+                {hasMusic && <Toggle label="BGM を声より小さくする" checked={music} disabled={!!busy} onChange={setMusic} />}
               </>
             )}
             {looks.length > 0 && (
