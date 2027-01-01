@@ -35,6 +35,26 @@ const until = async (test, ms) => {
   for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 300))) if (await test()) return true;
   return false;
 };
+/** 画面に中身が出ていて、応えるか。 */
+const alive = async (list) => {
+  const target = (await list()).find((t) => t.type === 'page' && t.url.startsWith('vivid://app/index.html'));
+  if (!target) return false;
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  try {
+    return await new Promise((resolve) => {
+      setTimeout(() => resolve(false), 8000);
+      socket.onerror = () => resolve(false);
+      socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: "document.querySelector('#root > *') !== null", returnByValue: true } }));
+      socket.onmessage = (event) => {
+        const message = JSON.parse(event.data);
+        if (message.id === 1) resolve(message.result?.result?.value === true);
+      };
+    });
+  } finally {
+    socket.close();
+  }
+};
+
 /** 使う人と同じように起動し、画面のほうへだけつなぐ（playwright の _electron は、Windows でつながらないまま止まる）。 */
 const launch = async () => {
   const command = exe ?? createRequire(import.meta.url)('electron');
@@ -43,7 +63,17 @@ const launch = async () => {
   const exited = new Promise((resolve) => child.once('exit', resolve));
   const list = () => fetch(`http://127.0.0.1:${PORT}/json/list`).then((r) => r.json(), () => []);
   if (!(await until(async () => (await list()).some((t) => t.url.startsWith('vivid://')), 60000))) throw new Error('窓が開きません');
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`, { timeout: 60000 });
+  // 先に、画面が本当に出ているかを playwright を通さずに見る（ソフトが固まっていれば、ここで落ちる）。
+  if (!(await until(() => alive(list), 45000))) throw new Error('窓は開いたが、画面が応えません');
+  // 出ていても、playwright がまれにつながらないまま止まる（2027-01-01 の Windows）。画面が応えている間だけ、つなぎ直す。
+  let browser = null;
+  for (let n = 1; !browser; n += 1) {
+    browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`, { timeout: 20000 }).catch(async (error) => {
+      if (n === 3 || !(await alive(list))) throw error;
+      console.log(`（画面は応えているので、つなぎ直します ${n}）`);
+      return null;
+    });
+  }
   const context = browser.contexts()[0];
   // playwright はダウンロードを自分の置き場へ横取りする。ソフトの保存を確かめたいので、やめさせる。
   await (await browser.newBrowserCDPSession()).send('Browser.setDownloadBehavior', { behavior: 'default' });
