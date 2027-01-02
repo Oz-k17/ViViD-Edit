@@ -3060,6 +3060,26 @@ eq('空文字', wrap('', 10), ['']);
   check('音だけを選んだときも並ぶ', show(placeAssets(F.createSequence(), [A('曲', 9)], () => true)) === 'audio:曲@0+9');
 }
 
+{
+  // タイムラインに置くクリップ（見えている所のまわりだけ）
+  const W = await import('../src/model/laneWindow.ts');
+  const { previousAdjacent } = await import('../src/model/ops.ts');
+  const C = (id, trackId, start, duration) => ({ id, trackId, start, duration });
+  const clips = [C('c', 'a', 20, 10), C('a', 'a', 0, 10), C('x', 'b', 0, 99), C('b', 'a', 10.01, 9), C('長い', 'a', 40, 500)];
+  const list = W.laneClips(clips, 'a');
+  check('段のクリップが時刻の順に並ぶ', list.map((x) => x.clip.id).join() === 'a,b,c,長い');
+  check('くっついているかの見方は、前と同じ', list.every((x) => x.joined === (previousAdjacent({ clips }, x.clip) !== null)), JSON.stringify(list.map((x) => x.joined)));
+  const see = (left, width, pps, keep = () => false) => W.inWindow(list, pps, W.laneWindow(left, width), keep).map((x) => x.clip.id).join();
+  check('見えている所と、左右 1 画面ぶんを置く', see(0, 100, 10) === 'a,b' && see(250, 100, 10) === 'b,c,長い', `${see(0, 100, 10)} / ${see(250, 100, 10)}`);
+  check('長いクリップは、どこを見ていても置く', see(4000, 100, 10) === '長い');
+  check('掴んでいるクリップは、外へ出ても残す', see(4000, 100, 10, (id) => id === 'a') === 'a,長い');
+  // どこへ送っても、見えている所に抜けが無い（描き直しを待つ間も）
+  let hole = null; const many = W.laneClips(Array.from({ length: 400 }, (_, i) => C('k' + i, 'a', i * 2.6, 2.6)), 'a'); let view = { left: 0, width: 900 };
+  for (let left = 0; left < 60000; left += 37) { if (W.needsNewView(view, left, 900)) view = { left, width: 900 }; const on = new Set(W.inWindow(many, 60, W.laneWindow(view.left, view.width), () => false).map((x) => x.clip.id)); for (const { clip } of many) if (clip.start * 60 < left + 900 && (clip.start + clip.duration) * 60 > left && !on.has(clip.id)) hole ??= `${left} ${clip.id}`; }
+  check('少しずつ送っても、見えている所に抜けが無い', hole === null, String(hole));
+  check('少し送っただけでは、決め直さない', !W.needsNewView({ left: 0, width: 900 }, 200, 900) && W.needsNewView({ left: 0, width: 900 }, 320, 900));
+}
+
 let failed = 0;
 for (const r of results) {
   if (!r.ok) failed += 1;

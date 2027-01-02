@@ -38,7 +38,7 @@
 | **Windows のソフト版**（試作） | ⬇ [**Windows 用**](https://github.com/Oz-k17/ViViD-Edit/releases/download/windows-preview/ViViD-Edit-Windows-Setup.exe) | 開くと入る → スタートメニューの「ViViD Edit」（下の「Windows のソフト版」） |
 | iPhone | （ZIP では動きません） | 下の「iPhone で使う」 |
 
-<!-- version -->いまの版: **2027-01-02 12:40（日本時間）** に組み立てたもの<!-- /version -->
+<!-- version -->いまの版: **2027-01-02 12:45（日本時間）** に組み立てたもの<!-- /version -->
 
 **この説明書は、ZIP を展開した `ViViD-Edit` フォルダの「使い方.html」でも読めます**（パソコン版・iPad 版とも。ネットにつながっていなくても開けます）。
 

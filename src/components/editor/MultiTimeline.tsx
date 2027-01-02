@@ -1,4 +1,5 @@
 import { screenScale, toLayout } from '../../engine/uiScale';
+import { inWindow, laneClips, laneWindow, needsNewView } from '../../model/laneWindow';
 import { markersOf, removeMarker, renameMarker } from '../../model/markers';
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { useMediaAssets } from './MediaPanel';
@@ -11,7 +12,6 @@ import {
   adoptSourceFps,
   clipsOnTrack,
   moveClips,
-  previousAdjacent,
   sequenceDuration,
   snapCandidates,
   snapTime,
@@ -209,13 +209,10 @@ export function MultiTimeline({ pps, setPps, onPickTransition, compact = false }
   // ホイール・ピンチはカーソルの下を、ボタン・キーは再生ヘッド（見えていなければ画面の中央）を動かさずに拡大縮小する。
   const zoomAnchor = useRef<{ time: number; x: number } | null>(null);
   const ppsNow = useRef(pps);
-  useLayoutEffect(() => {
-    const box = scrollRef.current;
+  /** 拡大縮小したあとの、左端の位置。 */
+  const leftAfterZoom = (box: HTMLDivElement) => {
     const from = ppsNow.current;
-    ppsNow.current = pps;
-    if (!box || from === pps) return;
     let anchor = zoomAnchor.current;
-    zoomAnchor.current = null;
     if (!anchor) {
       const headX = player.time * from - box.scrollLeft;
       anchor =
@@ -223,7 +220,22 @@ export function MultiTimeline({ pps, setPps, onPickTransition, compact = false }
           ? { time: player.time, x: headX }
           : { time: (box.scrollLeft + box.clientWidth / 2) / from, x: box.clientWidth / 2 };
     }
-    box.scrollLeft = Math.max(0, anchor.time * pps - anchor.x);
+    return Math.max(0, anchor.time * pps - anchor.x);
+  };
+  // 拡大縮小した直後の描画では、送る前に、送ったあとに見える所を置いておく（置き直しで 2 度描かないように）。
+  const shownView = ppsNow.current !== pps && scrollRef.current ? { left: leftAfterZoom(scrollRef.current), width: view.width } : view;
+  useLayoutEffect(() => {
+    const box = scrollRef.current;
+    if (!box || ppsNow.current === pps) {
+      ppsNow.current = pps;
+      return;
+    }
+    box.scrollLeft = leftAfterZoom(box);
+    ppsNow.current = pps;
+    zoomAnchor.current = null;
+    setView({ left: box.scrollLeft, width: box.clientWidth });
+    // leftAfterZoom は pps と ref だけを見る。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pps]);
 
   // Ctrl/⌘+ホイール（トラックパッドのピンチも同じ形で届く）と、Safari のピンチ。
@@ -273,11 +285,7 @@ export function MultiTimeline({ pps, setPps, onPickTransition, compact = false }
     let raf = 0;
     const read = () => {
       raf = 0;
-      setView((prev) =>
-        Math.abs(prev.left - box.scrollLeft) < 40 && Math.abs(prev.width - box.clientWidth) < 1
-          ? prev
-          : { left: box.scrollLeft, width: box.clientWidth },
-      );
+      setView((prev) => (needsNewView(prev, box.scrollLeft, box.clientWidth) ? { left: box.scrollLeft, width: box.clientWidth } : prev));
     };
     const schedule = () => {
       if (!raf) raf = requestAnimationFrame(read);
@@ -710,7 +718,7 @@ export function MultiTimeline({ pps, setPps, onPickTransition, compact = false }
                 aria-hidden
               />
             )}
-            <Ruler pps={pps} duration={duration} view={view} onScrub={scrub} />
+            <Ruler pps={pps} duration={duration} view={shownView} onScrub={scrub} />
             <MarkerRow pps={pps} />
             <div
               className="tl-lanes"
@@ -728,6 +736,7 @@ export function MultiTimeline({ pps, setPps, onPickTransition, compact = false }
                   key={track.id}
                   track={track}
                   pps={pps}
+                  view={shownView}
                   compact={compact}
                   onEmptyPointerDown={startMarquee}
                   onPickTransition={onPickTransition}
@@ -919,6 +928,7 @@ function MarkerRow({ pps }: { pps: number }) {
 function Lane({
   track,
   pps,
+  view,
   compact,
   onEmptyPointerDown,
   onPickTransition,
@@ -927,6 +937,8 @@ function Lane({
 }: {
   track: Track;
   pps: number;
+  /** いま見えている横の範囲（px）。 */
+  view: { left: number; width: number };
   compact: boolean;
   onEmptyPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void;
   onPickTransition: (clipId: string) => void;
@@ -939,11 +951,16 @@ function Lane({
   const { settings } = useApp();
   const rowScale = useContext(RowScaleContext);
   const [dropping, setDropping] = useState(false);
-  const clips = clipsOnTrack(sequence, track.id);
+  // 置くのは、見えている所のまわりだけ（model/laneWindow.ts）。掴んでいるクリップと、選んでいる少しのクリップは外へ出ても残す
+  // （ドラッグの途中で消えると、指の動きが届かなくなる）。
+  const clips = useMemo(() => laneClips(sequence.clips, track.id), [sequence.clips, track.id]);
+  const held = useRef<string | null>(null);
+  const few = selection.length <= 50;
+  const shown = inWindow(clips, pps, laneWindow(view.left, view.width), (id) => held.current === id || (few && isSelected(id)));
   // クリップの操作（ドラッグ・トリム）が使う「いまの状態」。描くたびに入れ替えるが、入れ物は同じなので
   // クリップ側は描き直しのきっかけにならない（押した瞬間に、ここから最新を読む）。
   const live = useRef<ClipLive>(null as unknown as ClipLive);
-  live.current = { sequence, apply, selection, setSelection, toggleSelection, editMode, snap: settings.snap, onPickTransition, enterNest, multi, onMenu };
+  live.current = { sequence, apply, selection, setSelection, toggleSelection, editMode, snap: settings.snap, onPickTransition, enterNest, multi, onMenu, held };
 
   const accepts = (kind: string) =>
     (track.kind === 'audio' && kind === 'audio') || (track.kind === 'video' && (kind === 'video' || kind === 'image'));
@@ -986,7 +1003,7 @@ function Lane({
       onDrop={onDrop}
     >
       {clips.length === 0 && <span className="tl-lane-empty">{track.kind === 'text' ? 'テロップ' : '素材をドラッグ'}</span>}
-      {clips.map((clip) => {
+      {shown.map(({ clip, joined }) => {
         const asset = mediaRegistry.get(clip.mediaId);
         return (
           <ClipBlock
@@ -996,7 +1013,7 @@ function Lane({
             pps={pps}
             compact={compact}
             selected={isSelected(clip.id)}
-            hasPrevious={track.kind === 'video' && previousAdjacent(sequence, clip) !== null}
+            hasPrevious={track.kind === 'video' && joined}
             fresh={isFresh(clip.id)}
             thumbnail={asset?.thumbnail}
             assetName={asset?.name}
@@ -1022,6 +1039,8 @@ interface ClipLive {
   /** タップで選び足すモード。 */
   multi: boolean;
   onMenu: (x: number, y: number, clipId: string) => void;
+  /** いま掴んでいるクリップ（見えない所へ出ても、画面から外さない）。 */
+  held: MutableRefObject<string | null>;
 }
 
 /**
@@ -1075,6 +1094,7 @@ const ClipBlock = memo(function ClipBlock({
     // 右クリックはメニュー（onContextMenu）。ドラッグを始めない。
     if (event.button !== 0) return;
     if (track.locked) return;
+    live.current.held.current = clip.id;
     const { sequence, apply, selection, setSelection, toggleSelection, editMode, snap, multi } = live.current;
     // スリップ / スライドは、動かすのではなく中身・前後を変えるドラッグ。選択はそのクリップだけにする。
     const bodyMode = effectiveMode(editMode, event, 'body');
@@ -1140,6 +1160,7 @@ const ClipBlock = memo(function ClipBlock({
   const startTrim = (event: React.PointerEvent, side: 'left' | 'right') => {
     if (event.button !== 0) return;
     if (track.locked) return;
+    live.current.held.current = clip.id;
     const { sequence, apply, setSelection, editMode, snap } = live.current;
     setSelection([clip.id]);
     const original = sequence;

@@ -101,6 +101,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
+          # GitHub が一時的に 500 を返すことがある（2027-01-02 に、印を置き直す途中で止まって自動更新が効かなくなった）。間をあけてやり直す。
+          again() { for n in 1 2 3 4 5; do "$@" && return 0; echo "やり直します（$n）"; sleep $((n * 10)); done; return 1; }
           # 手で入れる人向けの、いつも同じ名前のもの
           setup=desktop/out/ViViD-Edit-Windows-Setup.exe
           cp "desktop/out/ViViD-Edit-${VERSION}.exe" "$setup"
@@ -110,13 +112,14 @@ jobs:
           ViViD-Edit-Windows-Setup.exe を開くと入ります（Windows 10 / 11、64 ビット）。
           青い画面で「WindowsによってPCが保護されました」と出たら「詳細情報」→「実行」。発行元の証明書を付けていないためです。"
           if gh release view windows-preview >/dev/null 2>&1; then
-            gh release upload windows-preview "$setup" "desktop/out/ViViD-Edit-${VERSION}.exe" "desktop/out/ViViD-Edit-${VERSION}.exe.blockmap" --clobber
-            gh release edit windows-preview --title "Windows のソフト版（試作 ${stamp}）" --notes "$notes" --prerelease
+            again gh release upload windows-preview "$setup" "desktop/out/ViViD-Edit-${VERSION}.exe" "desktop/out/ViViD-Edit-${VERSION}.exe.blockmap" --clobber
+            again gh release edit windows-preview --title "Windows のソフト版（試作 ${stamp}）" --notes "$notes" --prerelease
           else
             gh release create windows-preview "$setup" "desktop/out/ViViD-Edit-${VERSION}.exe" "desktop/out/ViViD-Edit-${VERSION}.exe.blockmap" --target "$GITHUB_SHA" --title "Windows のソフト版（試作 ${stamp}）" --notes "$notes" --prerelease
           fi
           # 「新しい版がある」の印は、中身を置き終えてから最後に置く
-          gh release upload windows-preview desktop/out/latest.yml --clobber
+          again gh release upload windows-preview desktop/out/latest.yml --clobber
+          again bash -c "gh release view windows-preview --json assets --jq '.assets[].name' | grep -qx latest.yml"
           # 古い版の本体は 1 つ前まで残す（取っている途中の人のため）。小さい blockmap は、変わった所だけを取るのに要るので残す
           gh release view windows-preview --json assets --jq '.assets[].name' | grep -E '^ViViD-Edit-[0-9.]+\.exe$' | sort -V | head -n -2 | while read -r old; do
             gh release delete-asset windows-preview "$old" --yes
