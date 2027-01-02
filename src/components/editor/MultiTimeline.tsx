@@ -1,4 +1,5 @@
 import { screenScale, toLayout } from '../../engine/uiScale';
+import { edgeSpeed } from '../../model/edgeScroll';
 import { inWindow, laneClips, laneWindow, needsNewView } from '../../model/laneWindow';
 import { markersOf, removeMarker, renameMarker } from '../../model/markers';
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
@@ -148,6 +149,9 @@ function isFresh(id: string): boolean {
   return born !== undefined && performance.now() - born < FRESH_MS;
 }
 
+/** 端の近くを掴んだとき、端へ向けてこれだけ動かしたら送り始める（px）。 */
+const EDGE_ARM_PX = 10;
+
 function beginDrag(
   event: React.PointerEvent,
   onMove: (dx: number, dy: number, native: PointerEvent) => void,
@@ -163,9 +167,43 @@ function beginDrag(
   const startY = event.clientY;
   // ドラッグ中はクリップの位置の動き（詰める時のアニメーション）を止める。指から遅れて付いてくると掴みにくい。
   document.documentElement.classList.add('tl-dragging');
+  // 左右の端まで持っていったら、タイムラインを送る。送った分も「動いた量」に足すので、掴んだものは指の下に留まる。
+  const box = (event.currentTarget as HTMLElement).closest<HTMLElement>('.tl-scroll');
+  const scrollFrom = box?.scrollLeft ?? 0;
+  let last: PointerEvent | null = null;
+  let raf = 0;
+  let before = 0;
+  /** 端の近くを押しただけでは送らない。端へ向かって動かすか、いちど真ん中へ出てから。 */
+  let armed = !!box && edgeSpeed(toLayout(startX - box.getBoundingClientRect().left), box.clientWidth) === 0;
+  const speedAt = (e: PointerEvent) => {
+    if (!box) return 0;
+    const speed = edgeSpeed(toLayout(e.clientX - box.getBoundingClientRect().left), box.clientWidth);
+    if (!armed && (speed === 0 || (e.clientX - startX) * Math.sign(speed) > EDGE_ARM_PX)) armed = true;
+    return armed ? speed : 0;
+  };
   // 動いた量は中の長さ（拡大前の px）で渡す。画面の拡大率を変えていても、クリップが指に付いてくるように。
-  const move = (e: PointerEvent) => onMove(toLayout(e.clientX - startX), toLayout(e.clientY - startY), e);
+  const tell = (e: PointerEvent) => onMove(toLayout(e.clientX - startX) + (box ? box.scrollLeft - scrollFrom : 0), toLayout(e.clientY - startY), e);
+  const step = (now: number) => {
+    raf = 0;
+    const speed = last ? speedAt(last) : 0;
+    if (!box || !last || speed === 0) return;
+    const was = box.scrollLeft;
+    box.scrollLeft = was + (speed * Math.min(50, now - before)) / 1000;
+    before = now;
+    if (box.scrollLeft !== was) tell(last);
+    raf = requestAnimationFrame(step);
+  };
+  const move = (e: PointerEvent) => {
+    last = e;
+    tell(e);
+    if (!raf && speedAt(e) !== 0) {
+      before = performance.now();
+      raf = requestAnimationFrame(step);
+    }
+  };
   const up = () => {
+    cancelAnimationFrame(raf);
+    last = null;
     document.documentElement.classList.remove('tl-dragging');
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', up);
@@ -193,6 +231,7 @@ export function MultiTimeline({ pps, setPps, onPickTransition, compact = false }
   const key = (action: Parameters<typeof hint>[0]) => shortcutLabel(settings.shortcuts[action]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const lanesRef = useRef<HTMLDivElement>(null);
+  const dragOverAt = useRef(0);
   const [follow, setFollow] = useState(true);
   /** いま見えている横の範囲（px）。ルーラーの目盛りを見える分だけ描くのに使う。 */
   const [view, setView] = useState({ left: 0, width: 1600 });
@@ -709,7 +748,19 @@ export function MultiTimeline({ pps, setPps, onPickTransition, compact = false }
           ))}
         </div>
 
-        <div className="tl-scroll" ref={scrollRef}>
+        <div
+          className="tl-scroll"
+          ref={scrollRef}
+          onDragOver={(e) => {
+            // 素材を持ってきて端まで来たときも送る（止まっていても、この合図は届き続ける）。
+            const box = e.currentTarget;
+            const now = performance.now();
+            const passed = Math.min(60, now - dragOverAt.current);
+            dragOverAt.current = now;
+            const speed = edgeSpeed(toLayout(e.clientX - box.getBoundingClientRect().left), box.clientWidth);
+            if (speed !== 0) box.scrollLeft += (speed * passed) / 1000;
+          }}
+        >
           <div className="tl-inner" style={{ width: innerWidth }}>
             {markIn !== null && (
               <div

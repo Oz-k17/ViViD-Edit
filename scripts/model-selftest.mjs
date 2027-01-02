@@ -3012,6 +3012,18 @@ eq('空文字', wrap('', 10), ['']);
   const linked = reconcileLinks(once, O.splitAt(once, 6, [at(once, 'V2', 6)]));
   const part = go(linked, [at(linked, 'V2', 5.5)], 'ripple');
   check('1 段だけ分割して消しても、全部の段が同じ所で切れる', ['V1', 'V3'].every((n) => show(part, n) === '0-4@0 4-5@5 5-7@7 7-11@10') && show(part, 'V2') === show(part, 'A1') && show(part, 'V2') === show(part, 'V1'), ['V1', 'V2', 'A1'].map((n) => show(part, n)).join(' | '));
+  {
+    // 見出しと字幕を一緒に選んで詰める（使う人の画面で、見出しのあった所に穴が残った形）
+    const s0 = F.createSequence(); const pick = (k) => s0.tracks.filter((t) => t.kind === k); const head = F.createTrack('text', '見出し'); s0.tracks.push(head);
+    const text = (id, track, start, duration, role) => ({ ...F.textClip(track, start, duration, { content: '', role }), id });
+    const shot = (i, start, duration, sourceIn) => [{ ...F.baseClip('video', pick('video')[0].id), id: 'v' + i, mediaId: 'M', start, duration, sourceIn, linkId: 'k' + i, muted: true }, { ...F.baseClip('audio', pick('audio')[0].id), id: 'n' + i, mediaId: 'M', start, duration, sourceIn, linkId: 'k' + i }];
+    const q = { ...s0, clips: [...shot(1, 0, 8.5, 0), ...shot(2, 8.5, 8.7, 20), ...shot(3, 17.2, 8, 60), text('h1', head.id, 0, 8.5, 'design'), text('h2', head.id, 8.5, 8.7, 'design'), text('h3', head.id, 17.2, 8, 'design'), text('c2', pick('text')[0].id, 16, 1.1, 'caption'), text('c3', pick('text')[0].id, 17.65, 0.85, 'caption')] };
+    const good = (r) => show(r, '見出し') === '0-8.5 8.5-16.5' && show(r, 'V1') === '0-8.5@0 8.5-16.5@60' && show(r, 'A1') === show(r, 'V1') && show(r, 'T1') === '8.95-9.8';
+    const r = go(q, ['h2', 'c2'], 'ripple'); check('見出しと字幕を選んで詰めると、穴を残さず全部の段が詰まる', good(r), ['見出し', 'V1', 'A1', 'T1'].map((n) => show(r, n)).join(' | '));
+    check('見出しだけを選んでも同じ（中の字幕も一緒に消える）', good(go(q, ['h2'], 'ripple')));
+    check('見出しと映像を一緒に選んでも同じ', good(go(q, ['h2', 'v2', 'c2'], 'ripple')));
+    const far = go(q, ['h1', 'c3'], 'ripple'); check('離れた 2 つを選ぶと、両方の時間が詰まる', show(far, '見出し') === '0-8.7 8.7-15.85' && show(far, 'V1') === '0-8.7@20 8.7-9.15@60 9.15-15.85@61.3', [show(far, '見出し'), show(far, 'V1')].join(' | '));
+  }
   // 差し込みと BGM
   const base = F.createSequence(); const [a1, a2] = base.tracks.filter((t) => t.kind === 'video'); const [s1, s2] = base.tracks.filter((t) => t.kind === 'audio');
   const mk = (id, track, kind, media, start, duration, more = {}) => ({ ...F.baseClip(kind, track.id), id, mediaId: media, start, duration, ...more });
@@ -3078,6 +3090,15 @@ eq('空文字', wrap('', 10), ['']);
   for (let left = 0; left < 60000; left += 37) { if (W.needsNewView(view, left, 900)) view = { left, width: 900 }; const on = new Set(W.inWindow(many, 60, W.laneWindow(view.left, view.width), () => false).map((x) => x.clip.id)); for (const { clip } of many) if (clip.start * 60 < left + 900 && (clip.start + clip.duration) * 60 > left && !on.has(clip.id)) hole ??= `${left} ${clip.id}`; }
   check('少しずつ送っても、見えている所に抜けが無い', hole === null, String(hole));
   check('少し送っただけでは、決め直さない', !W.needsNewView({ left: 0, width: 900 }, 200, 900) && W.needsNewView({ left: 0, width: 900 }, 320, 900));
+}
+
+{
+  // 端まで持っていったら送る
+  const { edgeSpeed, EDGE_PX } = await import('../src/model/edgeScroll.ts');
+  check('真ん中では送らない', edgeSpeed(500, 1000) === 0 && edgeSpeed(EDGE_PX + 1, 1000) === 0);
+  check('右の端で右へ、左の端で左へ', edgeSpeed(995, 1000) > 0 && edgeSpeed(5, 1000) < 0 && edgeSpeed(995, 1000) === -edgeSpeed(5, 1000));
+  check('端に近いほど・外へ出るほど速く、上限がある', edgeSpeed(960, 1000) < edgeSpeed(999, 1000) && edgeSpeed(999, 1000) < edgeSpeed(1080, 1000) && edgeSpeed(5000, 1000) === 1500);
+  check('狭い画面でも、真ん中は送らない', edgeSpeed(50, 100) === 0);
 }
 
 let failed = 0;

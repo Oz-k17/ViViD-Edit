@@ -4,6 +4,7 @@
  * 詰めて削除は、選んだクリップの**時間ごと**抜く。以前は選んだ段（とつないだ音）しか動かさなかったので、
  * 3 段に組んだ動画では 1 段だけが消えて残りの 2 段が映り続け、字幕も元の時刻に取り残されていた。
  *
+ *  - 選んだものが見出し・字幕・映像のどれでも、いくつあっても、その時間を全部つなげて抜く（一部だけ詰めると、穴が残る）
  *  - 一緒に抜く: 同じ録画を同じ時刻で重ねたもの（3 段の帯・見せ場の顔）、つないだ音、テロップ、印
  *  - 動かさない: BGM などのつないでいない音、ロックした段
  *  - 別の映像が重なっている所（本編の上の差し込みなど）を消すときは、本編を切らないよう、これまでどおりその段だけを詰める
@@ -18,7 +19,8 @@ const EPS = 1e-3;
 export type DeleteMode = 'keep' | 'easy' | 'ripple';
 
 const isPicture = (c: Clip) => c.kind === 'video' || c.kind === 'image' || c.kind === 'nest';
-const isCaption = (c: Clip) => c.kind === 'text' && (c.text?.role ?? 'caption') === 'caption';
+/** 作品のこの割合より長くかかるテロップ（全体に出す見出しなど）は、時間を抜かずに、それだけを消す。 */
+const WHOLE = 0.9;
 
 /** 同じ録画の、同じ所を同じ時刻に映しているか（長さや切れ目は違ってよい）。 */
 function sameFootage(a: Clip, b: Clip): boolean {
@@ -38,7 +40,7 @@ export function deleteClips(sequence: Sequence, picked: string[], mode: DeleteMo
   // 時間ごと抜く範囲を集める。集められないものは、これまでどおりの消し方へ。
   const ranges: TimeRange[] = [];
   const rest: string[] = [];
-  const pictures = chosen.filter((c) => isPicture(c) || byLink(c));
+  const total = sequence.clips.reduce((m, c) => Math.max(m, clipEnd(c)), 0);
   for (const clip of chosen) {
     const picture = byLink(clip) ?? clip;
     const range = { start: picture.start, end: clipEnd(picture) };
@@ -46,8 +48,8 @@ export function deleteClips(sequence: Sequence, picked: string[], mode: DeleteMo
       const other = sequence.clips.some((c) => isPicture(c) && c.id !== picture.id && !locked.has(c.trackId) && !picked.includes(c.id) && overlaps(c, range) && !sameFootage(c, picture));
       if (other) rest.push(clip.id);
       else ranges.push(range);
-    } else if (mode === 'ripple' && isCaption(clip) && pictures.length === 0) {
-      // 字幕だけを選んで詰めて削除: その言葉の所を、映像ごと切る。
+    } else if (mode === 'ripple' && clip.kind === 'text' && clip.duration < total * WHOLE) {
+      // 見出し・字幕を選んで詰めて削除: それが出ている所を、映像ごと切る。
       ranges.push(range);
     } else {
       rest.push(clip.id);
