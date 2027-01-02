@@ -10,6 +10,7 @@
  * すべて「新しい Sequence を返す純粋関数」。
  */
 
+import { headCut } from './keyframes';
 import { uid } from './factory';
 import { clipsOnTrack } from './ops';
 import { clipEnd, type Clip, type Sequence, type Track } from './types';
@@ -132,9 +133,11 @@ function placedClips(
     let start = nest.start + (c.start - nest.sourceIn);
     let duration = c.duration;
     let sourceIn = c.sourceIn;
+    let cutHead = 0;
     const hasSource = c.kind === 'video' || c.kind === 'audio';
     if (start < from - EPS) {
       const cut = from - start;
+      cutHead = cut;
       duration -= cut;
       if (hasSource) sourceIn += cut * (c.speed || 1);
       start = from;
@@ -142,7 +145,7 @@ function placedClips(
     if (start + duration > to + EPS) duration = to - start;
     if (duration <= EPS) continue;
     const link = linkOf(c);
-    const placed: Clip = { ...c, id: idOf(c), trackId: trackOf(c), start, duration, sourceIn };
+    const placed: Clip = { ...headCut(c, cutHead), id: idOf(c), trackId: trackOf(c), start, duration, sourceIn };
     if (link) placed.linkId = link;
     else delete placed.linkId;
     out.push(placed);
@@ -294,7 +297,7 @@ export function sliceNested(inner: Sequence, a: number, b: number): Sequence {
     const tail = end - to;
     const shift = c.kind === 'video' || c.kind === 'audio' ? head * (c.speed || 1) : c.kind === 'nest' ? head : 0;
     clips.push({
-      ...c,
+      ...headCut(c, head),
       start: from - a,
       duration: to - from,
       sourceIn: c.sourceIn + shift,

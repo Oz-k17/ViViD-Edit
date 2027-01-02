@@ -13,12 +13,16 @@ export function EffectTimingRow({
   effect,
   duration,
   onChange,
+  onKeys,
 }: {
-  effect: Pick<Effect, 'timing'>;
+  effect: Pick<Effect, 'timing' | 'keys'>;
   duration: number;
   onChange: (timing: EffectTiming | null) => void;
+  /** キーフレームで決める形に切り替える。 */
+  onKeys: () => void;
 }) {
-  const timing = effect.timing ?? null;
+  const keyed = !!effect.keys;
+  const timing = keyed ? null : (effect.timing ?? null);
   const set = (patch: Partial<EffectTiming>) => onChange({ ...(timing ?? DEFAULT_EFFECT_TIMING), ...patch });
   const same = (a: EffectTiming, b: EffectTiming) =>
     a.start === b.start && a.duration === b.duration && a.attack === b.attack && a.release === b.release;
@@ -28,7 +32,7 @@ export function EffectTimingRow({
       <div className="chip-row wrap">
         <button
           type="button"
-          className={timing === null ? 'chip active' : 'chip'}
+          className={timing === null && !keyed ? 'chip active' : 'chip'}
           onClick={() => onChange(null)}
           title="時間で変えない（クリップ全体に一定で掛かる）"
         >
@@ -45,6 +49,9 @@ export function EffectTimingRow({
             {shape.label}
           </button>
         ))}
+        <button type="button" className={keyed ? 'chip active' : 'chip'} onClick={() => !keyed && onKeys()} title="時刻ごとに強さを決める">
+          キーフレーム
+        </button>
       </div>
       {timing && (
         <details className="more-settings">

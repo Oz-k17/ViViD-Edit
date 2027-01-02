@@ -3,6 +3,7 @@
  * 履歴（元に戻す / やり直す）にそのまま載る。
  */
 
+import { headCut } from './keyframes';
 import { baseClip, uid } from './factory';
 import { clipEnd, type Clip, type Sequence, type Track, type TrackKind } from './types';
 
@@ -43,7 +44,7 @@ export function previousAdjacent(sequence: Sequence, clip: Clip): Clip | null {
 export function splitOne(clip: Clip, time: number): Clip[] {
   const left: Clip = { ...structuredClone(clip), duration: time - clip.start, fadeOut: 0 };
   const right: Clip = {
-    ...structuredClone(clip),
+    ...headCut(structuredClone(clip), time - clip.start),
     id: uid('cl'),
     start: time,
     duration: clipEnd(clip) - time,
@@ -84,7 +85,7 @@ export function carve(clips: Clip[], trackId: string, from: number, to: number, 
     } else {
       const delta = to - start;
       out.push({
-        ...clip,
+        ...headCut(clip, delta),
         start: to,
         duration: end - to,
         sourceIn: clip.sourceIn + delta * (clip.speed || 1),
@@ -162,7 +163,7 @@ export function trimClip(sequence: Sequence, id: string, side: 'left' | 'right',
     const limit = clip.kind === 'text' || clip.kind === 'image' ? Number.NEGATIVE_INFINITY : -clip.sourceIn / speed;
     const delta = Math.max(Math.max(limit, -clip.start), Math.min(clip.duration - minimum, deltaSeconds));
     next = {
-      ...clip,
+      ...headCut(clip, delta),
       start: clip.start + delta,
       duration: clip.duration - delta,
       sourceIn: clip.kind === 'text' || clip.kind === 'image' ? clip.sourceIn : clip.sourceIn + delta * speed,

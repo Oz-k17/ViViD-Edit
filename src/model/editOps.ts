@@ -8,6 +8,7 @@
  * すべて「新しい Sequence を返す純粋関数」。動かせない（余裕が無い）ときは同じ Sequence を返す。
  * 素材の長さはモデルが持っていないので、必要な操作は `sourceLength`（秒）を引数で受ける。
  */
+import { headCut } from './keyframes';
 import { carve, clipsOnTrack, splitOne } from './ops';
 import { clipEnd, type Clip, type Sequence } from './types';
 
@@ -116,7 +117,7 @@ export function rippleTrim(
   const end = clipEnd(clip);
   const clips = shiftTrackFrom(sequence.clips, clip.trackId, end - EPS, -d, clip.id).map((c) =>
     c.id === id
-      ? { ...c, duration: c.duration - d, sourceIn: hasSource(c) ? c.sourceIn + d * speed : c.sourceIn }
+      ? { ...headCut(c, d), duration: c.duration - d, sourceIn: hasSource(c) ? c.sourceIn + d * speed : c.sourceIn }
       : c,
   );
   return { ...sequence, clips };
@@ -154,7 +155,7 @@ export function rollEdit(
       if (c.id === leftId) return { ...c, duration: c.duration + d };
       if (c.id === rightId) {
         return {
-          ...c,
+          ...headCut(c, d),
           start: c.start + d,
           duration: c.duration - d,
           sourceIn: hasSource(c) ? c.sourceIn + d * rightSpeed : c.sourceIn,
@@ -220,7 +221,7 @@ export function slideClip(
       if (prev && c.id === prev.id) return { ...c, duration: c.duration + d };
       if (next && c.id === next.id) {
         return {
-          ...c,
+          ...headCut(c, d),
           start: c.start + d,
           duration: c.duration - d,
           sourceIn: hasSource(c) ? c.sourceIn + d * speedOf(c) : c.sourceIn,

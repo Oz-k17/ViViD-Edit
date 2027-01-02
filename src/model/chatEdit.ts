@@ -6,6 +6,7 @@
  * 1 回の操作として当てる（「元に戻す」1 回で戻る）。当てるときは、ここで値を確かめ、範囲に収める。
  */
 
+import { stretchKeys } from './keyframes';
 import { extractRange, unlockedTrackIds } from './editOps';
 import { textClip } from './factory';
 import { partnerOf } from './links';
@@ -233,7 +234,7 @@ export function applyPlan(sequence: Sequence, operations: ChatOp[]): ApplyResult
         const soundId = target.kind === 'video' && partner?.kind === 'audio' ? partner.id : target.id;
         const speed = finite(op.speed) ? clamp(op.speed, 0.25, 4) : null;
         // 速度を変えると長さも変わる（使う素材の範囲は同じ）。
-        const withSpeed = (c: Clip): Clip => (speed === null ? c : { ...c, speed, duration: (c.duration * (c.speed || 1)) / speed });
+        const withSpeed = (c: Clip): Clip => (speed === null ? c : { ...stretchKeys(c, (c.speed || 1) / speed), speed, duration: (c.duration * (c.speed || 1)) / speed });
         patchClip(target.id, (c) => withSpeed({
           ...c,
           ...(finite(op.scale) ? { scale: clamp(op.scale, 0.1, 4) } : {}),

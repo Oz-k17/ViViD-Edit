@@ -491,7 +491,7 @@ export function applyLook(effects: Effect[], look: LookPreset, newId: () => stri
 
 /** いまの色のエフェクトが、どのルックそのままか（並び順は問わない。動きは見ない）。 */
 export function activeLook(effects: Effect[]): string | null {
-  const color = effects.filter((e) => !MOTION_EFFECTS.includes(e.type) && !e.timing);
+  const color = effects.filter((e) => !MOTION_EFFECTS.includes(e.type) && !e.timing && !e.keys);
   const hit = LOOK_PRESETS.find(
     (look) =>
       look.effects.length === color.length &&

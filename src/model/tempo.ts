@@ -10,6 +10,7 @@
  * ほかのトラック（BGM・字幕など）は動かさない（BGM まで刻まれるのを避けるため）。
  */
 
+import { spanCut } from './keyframes';
 import { reconcileLinks } from './links';
 import { carve, removeClips, splitAt } from './ops';
 import type { Clip, Sequence } from './types';
@@ -135,7 +136,7 @@ function rippleCutAll(inner: Sequence, a: number, b: number): Sequence {
       const overlap = Math.min(end, b) - Math.max(c.start, a);
       const duration = c.duration - overlap;
       if (duration <= EPS) continue;
-      clips.push({ ...c, start: Math.min(c.start, a), duration });
+      clips.push({ ...spanCut(c, a - c.start, b - c.start), start: Math.min(c.start, a), duration });
     }
   }
   return reconcileLinks(inner, { ...inner, clips });
@@ -160,7 +161,7 @@ export function removeRangesInNest(sequence: Sequence, nestId: string, cuts: Tim
     if (d <= EPS) continue;
     const a = current.sourceIn + (from - current.start);
     const nestEnd = current.start + current.duration;
-    current = { ...current, duration: current.duration - d, nested: rippleCutAll(current.nested!, a, a + d) };
+    current = { ...spanCut(current, from - current.start, to - current.start), duration: current.duration - d, nested: rippleCutAll(current.nested!, a, a + d) };
     after = after.map((c) => (c.trackId === nest.trackId && c.start >= nestEnd - 1e-4 ? { ...c, start: c.start - d } : c));
     removed += d;
     count += 1;

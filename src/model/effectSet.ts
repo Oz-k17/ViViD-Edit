@@ -9,7 +9,7 @@ import type { Clip, Effect, Sequence } from './types';
 /** id を持たない、組み合わせの 1 つぶん。id はクリップに付けるときに振る。 */
 export type EffectPart = Omit<Effect, 'id'>;
 
-export const partsOf = (effects: Effect[]): EffectPart[] => effects.map(({ type, intensity, timing }) => ({ type, intensity, ...(timing ? { timing } : {}) }));
+export const partsOf = (effects: Effect[]): EffectPart[] => effects.map(({ type, intensity, timing, keys }) => ({ type, intensity, ...(timing ? { timing } : {}), ...(keys ? { keys } : {}) }));
 
 /**
  * 組み合わせを付ける。同じ種類のエフェクトは置き換える（2 回押しても重ならない）。ほかの種類は残す。

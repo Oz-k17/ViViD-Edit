@@ -60,6 +60,8 @@ export interface Effect {
    * 中身は `model/effects.ts` の `EffectTiming`。
    */
   timing?: import('./effects').EffectTiming | null;
+  /** 強さのキーフレーム（`model/keyframes.ts`）。あれば `intensity` と `timing` の代わりに使う。 */
+  keys?: import('./keyframes').Key[];
 }
 
 export interface Crop {
@@ -270,6 +272,12 @@ export interface Clip {
   nested?: Sequence;
   /** まとめたクリップの名前（タイムラインに出す）。 */
   name?: string;
+  /** テロップの水平比率（1 で元の形）。無ければ縦横比を固定。 */
+  ratio?: number;
+  /** テロップを回す・伸び縮みさせる中心（文字の塊の中央からのずれ。塊の大きさに対する割合）。 */
+  anchor?: { x: number; y: number };
+  /** テロップのキーフレーム（`model/keyframes.ts`）。 */
+  keys?: import('./keyframes').PoseTracks;
 }
 
 /** タイムラインの印（`model/markers.ts`）。 */

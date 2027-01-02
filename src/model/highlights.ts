@@ -15,6 +15,7 @@
  * ここは計算だけ。音の大きさの列は engine/highlightScan.ts が作る。
  */
 
+import { headCut } from './keyframes';
 import { addMarker, draftTimeOf } from './markers';
 import { buildThreeBand } from './threeBand';
 import { clipFromAsset, textClip } from './factory';
@@ -313,7 +314,7 @@ export function keepNestRange(sequence: Sequence, nestId: string, range: { start
     ...sequence,
     clips: sequence.clips.map((c) =>
       c.id === nestId && c.kind === 'nest'
-        ? { ...c, sourceIn: c.sourceIn + range.start, duration: Math.max(0.1, Math.min(c.duration, range.end) - range.start) }
+        ? { ...headCut(c, range.start), sourceIn: c.sourceIn + range.start, duration: Math.max(0.1, Math.min(c.duration, range.end) - range.start) }
         : c,
     ),
   };
@@ -325,7 +326,7 @@ export function appendNestRange(sequence: Sequence, nestId: string, range: { sta
   if (!nest) return sequence;
   const end = sequence.clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
   const copy: Clip = {
-    ...structuredClone(nest),
+    ...headCut(structuredClone(nest), range.start),
     id: newId,
     start: end,
     sourceIn: nest.sourceIn + range.start,

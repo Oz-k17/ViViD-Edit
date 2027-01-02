@@ -1,3 +1,5 @@
+import { keyTimes, moveKeys } from '../../model/keyframes';
+import { keyGap } from './ClipTransform';
 import { screenScale, toLayout } from '../../engine/uiScale';
 import { seamNear, seamsOf, setTransition, type Seam } from '../../model/transitions';
 import { TRANSITION_META, type TransitionType } from '../../model/types';
@@ -1240,6 +1242,27 @@ const ClipBlock = memo(function ClipBlock({
     );
   };
 
+  /** ◆ を掴む。押しただけならその時刻へ、動かしたらキーの時刻を変える。 */
+  const startKey = (event: React.PointerEvent, from: number) => {
+    if (event.button !== 0 || track.locked) return;
+    const { sequence, apply } = live.current;
+    const gap = keyGap(sequence);
+    const others = keyTimes(clip.keys, gap).filter((t) => Math.abs(t - from) > gap);
+    const min = Math.max(0, ...others.filter((t) => t < from).map((t) => t + gap * 2));
+    const max = Math.max(min, Math.min(clip.duration, ...others.filter((t) => t > from).map((t) => t - gap * 2)));
+    let current = from;
+    if (player.playing) player.pause();
+    player.seek(clip.start + from);
+    beginDrag(event, (dx) => {
+      if (current === from && Math.abs(dx) < 3) return;
+      const to = Math.max(min, Math.min(max, from + dx / pps));
+      const was = current;
+      apply((seq) => ({ ...seq, clips: seq.clips.map((c) => (c.id === clip.id ? moveKeys(c, was, to, gap) : c)) }), `keyMove:${clip.id}`);
+      current = to;
+      player.seek(clip.start + to);
+    });
+  };
+
   const startTrim = (event: React.PointerEvent, side: 'left' | 'right') => {
     if (event.button !== 0) return;
     if (track.locked) return;
@@ -1300,6 +1323,10 @@ const ClipBlock = memo(function ClipBlock({
         {label}
       </span>
       {width > 54 && <span className="tl-clip-time">{clip.duration.toFixed(1)}s</span>}
+      {clip.keys &&
+        keyTimes(clip.keys, 0.01)
+          .filter((t) => t >= -0.01 && t <= clip.duration + 0.01)
+          .map((t, i) => <span key={i} className="tl-key" style={{ left: t * pps }} title={`${t.toFixed(2)}s のキー（ドラッグで動かす）`} onPointerDown={(e) => startKey(e, t)} />)}
       <span className="tl-handle right" onPointerDown={(e) => startTrim(e, 'right')} />
     </div>
   );

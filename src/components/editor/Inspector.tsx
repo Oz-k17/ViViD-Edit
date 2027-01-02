@@ -75,7 +75,9 @@ import { TransitionHint, TransitionName } from './TransitionPicker';
 import { Hint } from '../Hint';
 import { EffectDemo, TextDemo, ThreeBandDemo, TimelineDemo } from '../demos';
 import { InspectorSection } from './InspectorSection';
-import { EffectTimingRow } from './EffectTimingRow';
+import { ClipEffects } from './EffectItem';
+import { ClipTransform } from './ClipTransform';
+import { copyKeys } from '../../model/keyframes';
 import { addEffectSet, partsOf } from '../../model/effectSet';
 import { entranceSeconds, motionOf, sameMotion } from '../../model/textMotion';
 import { openCraft } from '../../store/craft';
@@ -798,7 +800,8 @@ function PropsTab({ clip }: { clip: Clip }) {
         </InspectorSection>
       )}
 
-      {clip.kind !== 'audio' && (
+      {clip.kind === 'text' && <ClipTransform clip={clip} />}
+      {clip.kind !== 'audio' && clip.kind !== 'text' && (
         <InspectorSection
           id="props.place"
           title="大きさと位置"
@@ -905,11 +908,11 @@ function PropsTab({ clip }: { clip: Clip }) {
 
       <InspectorSection
         id="props.fade"
-        title={clip.kind === 'audio' ? 'フェード' : 'フェードと透明度'}
+        title={clip.kind === 'audio' || clip.kind === 'text' ? 'フェード' : 'フェードと透明度'}
         defaultOpen={!easy}
         summary={[
           clip.fadeIn > 0 || clip.fadeOut > 0 ? `入 ${clip.fadeIn.toFixed(1)}s / 出 ${clip.fadeOut.toFixed(1)}s` : 'フェードなし',
-          clip.kind !== 'audio' && clip.opacity < 1 ? `濃さ ${Math.round(clip.opacity * 100)}%` : '',
+          clip.kind !== 'audio' && clip.kind !== 'text' && clip.opacity < 1 ? `濃さ ${Math.round(clip.opacity * 100)}%` : '',
         ]
           .filter(Boolean)
           .join(' ・ ')}
@@ -938,7 +941,7 @@ function PropsTab({ clip }: { clip: Clip }) {
             />
           </Field>
         </div>
-        {clip.kind !== 'audio' && (
+        {clip.kind !== 'audio' && clip.kind !== 'text' && (
           <Field label="濃さ（下げると透ける）">
             <Slider
               value={clip.opacity}
@@ -1319,45 +1322,7 @@ function EffectsTab({ clip }: { clip: Clip }) {
           <EmptyHint>まだエフェクトはありません。下の「色味」「動き」から選びます。</EmptyHint>
         ) : (
           <>
-            <ul className="effect-list">
-              {clip.effects.map((effect) => (
-                <li key={effect.id}>
-                  <div className="effect-head">
-                    <strong>{EFFECT_META[effect.type].label}</strong>
-                    <button
-                      type="button"
-                      className="danger"
-                      aria-label={`${EFFECT_META[effect.type].label}を外す`}
-                      onClick={() => patch({ effects: clip.effects.filter((e) => e.id !== effect.id) })}
-                    >
-                      <Icon name="xmark" size={14} />
-                    </button>
-                  </div>
-                  <Slider
-                    value={effect.intensity}
-                    min={0}
-                    max={1}
-                    onChange={(intensity) =>
-                      patch(
-                        { effects: clip.effects.map((e) => (e.id === effect.id ? { ...e, intensity } : e)) },
-                        `fx:${effect.id}`,
-                      )
-                    }
-                    format={(v) => `${Math.round(v * 100)}%`}
-                  />
-                  <EffectTimingRow
-                    effect={effect}
-                    duration={clip.duration}
-                    onChange={(timing) =>
-                      patch(
-                        { effects: clip.effects.map((e) => (e.id === effect.id ? { ...e, timing } : e)) },
-                        `fxt:${effect.id}`,
-                      )
-                    }
-                  />
-                </li>
-              ))}
-            </ul>
+            <ClipEffects clip={clip} />
             <div className="two-col">
               <button type="button" className="ghost" onClick={() => patch({ effects: [] })}>
                 すべて外す
@@ -1608,6 +1573,19 @@ function BulkText({ clips, cursorRef }: { clips: Clip[]; cursorRef: CursorRef })
         >
           <Icon name="layers" />見本と同じ見た目にそろえる
         </button>
+        {clips.some((c) => c.keys) && (
+          <button
+            type="button"
+            className="wide"
+            title="見本のテロップのキーフレームを、選んだ全部に写します（位置はそれぞれのまま、そこから同じように動きます）"
+            onClick={() => {
+              apply((seq) => ({ ...seq, clips: copyKeys(seq.clips, sample.id, clips.map((c) => c.id)) }));
+              setDone(true);
+            }}
+          >
+            <span className="key-mark" />見本と同じキーフレームにそろえる
+          </button>
+        )}
         {done && <p className="muted small">そろえました（「元に戻す」1 回で戻せます）</p>}
       </InspectorSection>
     </div>

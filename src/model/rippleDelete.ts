@@ -10,6 +10,7 @@
  *  - 別の映像が重なっている所（本編の上の差し込みなど）を消すときは、本編を切らないよう、これまでどおりその段だけを詰める
  */
 
+import { spanCut } from './keyframes';
 import { removeClips, splitOne } from './ops';
 import type { TimeRange } from './tempo';
 import { clipEnd, type Clip, type Sequence } from './types';
@@ -94,7 +95,7 @@ function cutTime(sequence: Sequence, range: TimeRange, locked: Set<string>): Seq
     if (c.kind === 'text' || c.kind === 'image') {
       const start = move(c.start);
       const duration = move(end) - start;
-      return duration > 0.03 ? [{ ...c, start, duration }] : [];
+      return duration > 0.03 ? [{ ...spanCut(c, from - c.start, to - c.start), start, duration }] : [];
     }
     const pieces: Clip[] = [];
     let right: Clip | null = c;

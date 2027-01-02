@@ -6176,3 +6176,244 @@ input[type='radio'] {
     flex-basis: 60%;
   }
 }
+
+/* ---------- キーフレーム ---------- */
+
+.key-mark {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid currentcolor;
+  border-radius: 1.5px;
+  transform: rotate(45deg);
+}
+
+.keys {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+
+.keys-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.keys-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex: 1;
+  white-space: nowrap;
+}
+
+.keys-toggle.on,
+.key-button.active {
+  color: var(--accent);
+}
+
+.keys-toggle.on .key-mark,
+.key-button.active .key-mark,
+.keys-key.on .key-mark,
+.pose-key.here .key-mark {
+  background: currentcolor;
+}
+
+.keys-time {
+  min-width: 52px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.keys-bar {
+  position: relative;
+  height: 32px;
+  margin: 0 10px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.keys-bar::before {
+  content: '';
+  position: absolute;
+  inset: 13px -10px;
+  border-radius: 3px;
+  background: var(--ios-fill-3);
+}
+
+.keys-head {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--text);
+  pointer-events: none;
+}
+
+.keys-key,
+.keys-end {
+  position: absolute;
+  top: 2px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  min-width: 0;
+  min-height: 0;
+  margin-left: -14px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.keys-key:hover {
+  background: none;
+}
+
+.keys-key .key-mark,
+.keys-end .key-mark {
+  width: 11px;
+  height: 11px;
+  background: var(--bg-panel);
+}
+
+.keys-end {
+  color: var(--text-dim);
+  cursor: default;
+  pointer-events: none;
+}
+
+.keys-ease {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pose-rows,
+.pose-row {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.pose-row {
+  padding: 6px 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.pose-row:disabled {
+  opacity: 0.4;
+}
+
+.pose-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pose-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.pose-key {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-dim);
+}
+
+.pose-key.some,
+.pose-key.here {
+  color: var(--accent);
+}
+
+.pose-head .number-box {
+  width: 62px;
+  min-height: 28px;
+  padding: 3px 6px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-align: right;
+}
+
+.pose-unit {
+  width: 12px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.pose-sliders {
+  padding-left: 34px;
+}
+
+.pose-sliders.two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.pose-sliders .slider-value {
+  min-width: 0;
+  width: auto;
+}
+
+.pose-lock {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0 4px 34px;
+  font-size: 13px;
+}
+
+.tl-key {
+  position: absolute;
+  bottom: 1px;
+  z-index: 3;
+  width: 16px;
+  height: 14px;
+  margin-left: -8px;
+  pointer-events: none;
+  touch-action: none;
+}
+
+.tl-key::before {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  width: 7px;
+  height: 7px;
+  border: 1px solid rgba(0, 0, 0, 0.55);
+  border-radius: 1px;
+  background: #fff;
+  transform: rotate(45deg);
+}
+
+/* 選んでいるテロップの ◆ だけを掴める（短いテロップを動かすときに、◆ を掴んでしまわないように）。 */
+.tl-clip.selected .tl-key {
+  cursor: ew-resize;
+  pointer-events: auto;
+}
+
+.text-style-preview canvas.grabbable {
+  cursor: move;
+  touch-action: none;
+}

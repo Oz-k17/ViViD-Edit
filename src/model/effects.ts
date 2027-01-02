@@ -5,13 +5,13 @@
  * 「頭の 0.25 秒だけ寄る」「決めゼリフの所だけ暗くする」「一瞬フラッシュ」は、
  * どれも掛かり方が時間で変わるので作れなかった。
  *
- * 打点を並べる形（キーフレーム）にすると持ち物が大きく変わるので、
- * まず**1 つのエフェクトに 1 つの山**だけを持たせる形にしてある。
- * 上の 3 つはこれで足りる。
+ * よく使う形は**1 つのエフェクトに 1 つの山**（`EffectTiming`）で決め、
+ * それで足りないものは、強さのキーフレーム（`Effect.keys`）で決める。
  *
  * 画面にも canvas にも依存していない。
  */
 
+import { sampleKeys, type Key } from './keyframes';
 import type { Effect, EffectType } from './types';
 
 /**
@@ -86,10 +86,37 @@ export function effectAmount(timing: EffectTiming, local: number, clipDuration: 
  * 時間の指定が無ければ、これまでどおり掛けた強さのまま。
  */
 export function effectIntensity(effect: Effect, local: number, clipDuration: number): number {
+  if (effect.keys?.length) return sampleKeys(effect.keys, local)[0];
   if (!effect.timing) return effect.intensity;
   const neutral = EFFECT_NEUTRAL[effect.type] ?? 0;
   const amount = effectAmount(effect.timing, local, clipDuration);
   return neutral + (effect.intensity - neutral) * amount;
+}
+
+/** 1 コマぶん。パッと変わる所を、キー 2 つで表すときの間隔。 */
+const STEP = 1 / 30;
+
+/** いまの効かせ方を、そのままキーフレームにする（ここから直し始められるように）。 */
+export function keysFromTiming(effect: Effect, clipDuration: number): Key[] {
+  const full = [effect.intensity];
+  if (!effect.timing) return [{ t: 0, v: full }];
+  const { start, duration, attack, release } = effect.timing;
+  const end = Math.min(clipDuration, duration > 0 ? start + duration : clipDuration);
+  const span = Math.max(STEP, end - start);
+  const want = Math.max(0, attack) + Math.max(0, release);
+  const scale = want > span ? span / want : 1;
+  const none = [EFFECT_NEUTRAL[effect.type] ?? 0];
+  const up = start + Math.max(0, attack) * scale;
+  const down = end - Math.max(0, release) * scale;
+  const keys: Key[] = [];
+  if (attack > 0) keys.push({ t: start, v: none });
+  else if (start > STEP) keys.push({ t: start - STEP, v: none });
+  keys.push({ t: up, v: full });
+  if (release > 0 || end < clipDuration - STEP) {
+    if (down - up > STEP) keys.push({ t: down, v: full });
+    keys.push({ t: release > 0 ? end : Math.min(clipDuration, end + STEP), v: none });
+  }
+  return keys;
 }
 
 /** その時刻の「動き」。色のフィルタと違い、描く位置と大きさを変える。 */

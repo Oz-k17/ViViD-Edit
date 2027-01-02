@@ -7,6 +7,7 @@
 import { CROP_CORNERS, CROP_HANDLES, handlePoint, handleRect, handleSizeFor, selectionRect, type CropHandle } from './crop';
 import { clipAtTime, previousAdjacent } from '../model/ops';
 import { effectIntensity, effectMotion } from '../model/effects';
+import { offsetAt, valueAt } from '../model/keyframes';
 import { DEFAULT_MOTION, entranceSeconds, glyphCount, graphemes, motionPose, motionTimes, type MotionPose } from '../model/textMotion';
 import {
   clipEnd,
@@ -629,12 +630,15 @@ export interface TextAnim {
   reveal: number | null;
   /** 傾き（度）。自分で作った動きだけが使う。 */
   rotate: number;
+  /** 回す・伸び縮みする中心（文字の塊の中央からのずれ）。自分で作った動きだけが使う。 */
+  anchorX: number;
+  anchorY: number;
   /** 1 文字ずつ動くとき、何文字目がどんな姿か（空白は数えない）。null なら全体で動く。 */
   glyph: ((index: number) => MotionPose) | null;
 }
 
 export function textAnimation(text: TextProps, local: number, duration: number): TextAnim {
-  const anim: TextAnim = { alpha: 1, scale: 1, stretchX: 1, stretchY: 1, offsetX: 0, offsetY: 0, visibleChars: null, reveal: null, rotate: 0, glyph: null };
+  const anim: TextAnim = { alpha: 1, scale: 1, stretchX: 1, stretchY: 1, offsetX: 0, offsetY: 0, visibleChars: null, reveal: null, rotate: 0, anchorX: 0, anchorY: 0, glyph: null };
   const inDur = Math.max(0.05, Math.min(text.animationDuration, duration / 2));
   const outDur = Math.min(0.25, duration / 2);
   const tIn = Math.max(0, Math.min(1, local / inDur));
@@ -725,6 +729,9 @@ export function textAnimation(text: TextProps, local: number, duration: number):
         anim.offsetY = pose.y;
         anim.rotate = pose.rotate;
         anim.alpha = pose.alpha;
+        anim.stretchX = pose.ratio;
+        anim.anchorX = pose.ax;
+        anim.anchorY = pose.ay;
       }
       if (m.out === 'fade') anim.alpha *= Math.min(1, left * 2);
       break;
@@ -766,8 +773,11 @@ function drawTextClip(
   const shown = settleStart && local < SETTLE_WINDOW ? settledTime(clip, text) : local;
   const anim = textAnimation(text, shown, clip.duration);
   const env = fadeEnvelope(shown, clip.duration, clip.fadeIn, clip.fadeOut);
-  const alpha = anim.alpha * clip.opacity * env;
-  if (alpha <= 0.002) return;
+  const alpha = anim.alpha * Math.max(0, Math.min(1, valueAt(clip, 'opacity', local)[0])) * env;
+  // キーフレームの大きさは、文字の大きさではなく絵として伸び縮みさせる（大きくなる途中で、折り返しの位置が変わらないように）。
+  const [grow] = offsetAt(clip, 'scale', local);
+  const [wide] = valueAt(clip, 'ratio', local);
+  if (alpha <= 0.002 || grow <= 0.001 || wide <= 0.001) return;
 
   const allSegments = splitTextContent(text.content);
   const segments = anim.visibleChars === null ? allSegments : truncateAtoms(allSegments, anim.visibleChars);
@@ -807,13 +817,9 @@ function drawTextClip(
   const widths = lines.map((line) => lineWidth(ctx, line, emojiSize));
   const blockWidth = Math.max(1, ...widths);
 
-  const cx = (0.5 + clip.x) * sequence.width + anim.offsetX;
-  const cy = (0.5 + clip.y) * sequence.height + anim.offsetY;
-
-  ctx.translate(cx, cy);
-  ctx.rotate(((clip.rotate + anim.rotate) * Math.PI) / 180);
-  ctx.scale(anim.scale * anim.stretchX, anim.scale * anim.stretchY);
-  ctx.globalAlpha = alpha;
+  const [px, py] = valueAt(clip, 'position', local);
+  const cx = (0.5 + px) * sequence.width + anim.offsetX;
+  const cy = (0.5 + py) * sequence.height + anim.offsetY;
 
   const padX = fontSize * 0.34;
   const padY = fontSize * 0.2;
@@ -827,6 +833,19 @@ function drawTextClip(
   const cardHeight = frame ? bandHeight + blockHeight + cardInner * 2 : 0;
   // 帯のぶんだけ本文を下げる（帯の下の領域の中央に来る）。
   const bodyOffsetY = bandHeight / 2;
+  // 掴める範囲。台紙があるならその大きさ、無ければ文字の塊。アンカーポイントも、この大きさを基準にする。
+  const boundsW = frame ? cardWidth : blockWidth + padX * 2;
+  const boundsH = frame ? cardHeight : blockHeight + padY;
+
+  const turn = ((valueAt(clip, 'rotate', local)[0] + anim.rotate) * Math.PI) / 180;
+  const [ax, ay] = valueAt(clip, 'anchor', local);
+  const pivotX = (ax + anim.anchorX) * boundsW;
+  const pivotY = (ay + anim.anchorY) * boundsH;
+  ctx.translate(cx + pivotX, cy + pivotY);
+  ctx.rotate(turn);
+  ctx.scale(anim.scale * anim.stretchX * grow * wide, anim.scale * anim.stretchY * grow);
+  ctx.translate(-pivotX, -pivotY);
+  ctx.globalAlpha = alpha;
 
   if (anim.reveal !== null) {
     // 台紙ごと切る。縁や影がはみ出さないよう、塊より少し広めに取ってある。
@@ -940,9 +959,12 @@ function drawTextClip(
         if (pose.alpha <= 0.002 || (g.str === undefined && layer !== 'fill')) return;
         ctx.save();
         ctx.globalAlpha = alpha * pose.alpha;
-        ctx.translate(g.x + g.w / 2 + pose.x, g.y + pose.y);
+        const gx = pose.ax * g.w;
+        const gy = pose.ay * fontSize;
+        ctx.translate(g.x + g.w / 2 + pose.x + gx, g.y + pose.y + gy);
         ctx.rotate((pose.rotate * Math.PI) / 180);
-        ctx.scale(pose.scale, pose.scale);
+        ctx.scale(pose.scale * pose.ratio, pose.scale);
+        ctx.translate(-gx, -gy);
         if (g.str !== undefined) paint(layer, g.str, -g.w / 2, 0);
         else if (g.img) drawEmojiGlyph(ctx, g.img, -g.w / 2, 0, emojiSize);
         ctx.restore();
@@ -952,10 +974,12 @@ function drawTextClip(
 
   ctx.restore();
 
-  // 掴める範囲。台紙があるならその大きさ、無ければ文字の塊。
-  const boundsW = frame ? cardWidth : blockWidth + padX * 2;
-  const boundsH = frame ? cardHeight : blockHeight + padY;
-  bounds.set(clip.id, { x: cx - boundsW / 2, y: cy - boundsH / 2, w: boundsW, h: boundsH });
+  // 枠は、キーフレームで動いた先に出す（出てくるときの弾みまでは追わない）。
+  const w = boundsW * grow * wide;
+  const h = boundsH * grow;
+  const midX = cx + pivotX - (Math.cos(turn) * pivotX * grow * wide - Math.sin(turn) * pivotY * grow);
+  const midY = cy + pivotY - (Math.sin(turn) * pivotX * grow * wide + Math.cos(turn) * pivotY * grow);
+  bounds.set(clip.id, { x: midX - w / 2, y: midY - h / 2, w, h });
 }
 
 /**
@@ -1046,6 +1070,38 @@ function drawGuides(ctx: CanvasRenderingContext2D, sequence: Sequence) {
   ctx.moveTo(0, H / 2);
   ctx.lineTo(W, H / 2);
   ctx.stroke();
+  ctx.restore();
+}
+
+/** 位置のキーフレームを結ぶ道筋（選んでいるテロップだけ。書き出しには出ない）。 */
+function drawPath(ctx: CanvasRenderingContext2D, sequence: Sequence, clip: Clip) {
+  const keys = clip.keys?.position;
+  if (!keys || keys.length < 2) return;
+  const points = keys.map((k) => [(0.5 + clip.x + k.v[0]) * sequence.width, (0.5 + clip.y + k.v[1]) * sequence.height]);
+  ctx.save();
+  ctx.beginPath();
+  points.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+  const r = sequence.width / 75;
+  const line = sequence.width / 220;
+  // 暗い縁を敷いて、明るい映像の上でも見えるように。
+  ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+  ctx.lineWidth = line * 2.2;
+  ctx.stroke();
+  ctx.strokeStyle = '#d6f64b';
+  ctx.lineWidth = line;
+  ctx.stroke();
+  ctx.fillStyle = '#d6f64b';
+  ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+  for (const [x, y] of points) {
+    ctx.beginPath();
+    ctx.moveTo(x, y - r);
+    ctx.lineTo(x + r, y);
+    ctx.lineTo(x, y + r);
+    ctx.lineTo(x - r, y);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -1255,6 +1311,7 @@ export function renderFrame(
       }
     } else {
       const rect = bounds.get(clip.id);
+      if (clip.kind === 'text') drawPath(ctx, sequence, clip);
       if (rect) outline(ctx, sequence, rect, '#cfe0cb');
     }
   }

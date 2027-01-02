@@ -21,6 +21,8 @@ import { mediaRegistry } from '../../engine/media';
 import { cropDestForSelection, cropDestFromRect, cropDestRect, keptDestRatio, renderFrame, type Rect } from '../../engine/renderer';
 import { clipAtTime, clipsOnTrack, sequenceDuration, splitAt } from '../../model/ops';
 import { flattenNests } from '../../model/nest';
+import { setValue, valueAt } from '../../model/keyframes';
+import { KeyButton, keyGap, keyMoment } from './ClipTransform';
 import { clipEnd, type Clip, type Sequence } from '../../model/types';
 import { useApp, useShortcutHint } from '../../store/app';
 import { useEditor } from '../../store/editor';
@@ -54,12 +56,13 @@ type CropDrag =
 
 type Drag =
   | { kind: 'none' }
-  | { kind: 'move'; id: string; startX: number; startY: number; originX: number; originY: number }
+  /** at は、キーを打つ時刻（クリップの頭からの秒）。掴んだ瞬間に決める。 */
+  | { kind: 'move'; id: string; startX: number; startY: number; originX: number; originY: number; at: number; moved?: boolean }
   /** 完了後の「切り抜きを置く枠」。動かすのと、四隅で大きさを変えるのと。 */
   | { kind: 'cropDest'; id: string; handle: CropHandle | null; startX: number; startY: number; origin: Rect }
   | { kind: 'cropSelect'; id: string; source: Rect; drag: CropDrag }
   /** 指 2 本でつまんで、大きさを変える（iPad。パソコンのホイールと同じ）。位置は、つまみ始めた時のまま。 */
-  | { kind: 'pinch'; id: string; startDist: number; originScale: number; originX: number; originY: number };
+  | { kind: 'pinch'; id: string; startDist: number; originScale: number; originX: number; originY: number; at: number };
 
 
 /** 端や中心へ吸着させる距離（画角の幅に対する割合）。 */
@@ -283,6 +286,12 @@ export function PreviewStage() {
   const keptRatio = cropClip ? keptDestRatio(sequence, cropClip) : null;
   const activeRatio = keptRatio ?? cropRatio;
 
+  const gap = keyGap(sequence);
+  /** 掴んだ時刻。キーの付いたテロップなら、再生を止めてその時刻に打つ。 */
+  const grabTime = (clip: Clip) => (clip.keys ? keyMoment(clip, sequence) : 0);
+  /** これより小さい動きは「押しただけ」とみなす。 */
+  const DRAG_SLOP = sequence.width / 200;
+
   /** 引き始めたと認めるまでの距離（これ未満は「押しただけ」とみなす）。 */
   const DRAW_THRESHOLD = sequence.width / 90;
 
@@ -312,14 +321,19 @@ export function PreviewStage() {
         const gap = fingerGap();
         if (clip && touchesRef.current.size === 2 && gap > 0) {
           // 1 本目の指でずれた分は戻す（つまむつもりで動かしたのではないので）。
-          const originX = drag.kind === 'move' ? drag.originX : clip.x;
-          const originY = drag.kind === 'move' ? drag.originY : clip.y;
-          dragRef.current = { kind: 'pinch', id: clip.id, startDist: gap, originScale: clip.scale, originX, originY };
+          const at = drag.kind === 'move' ? drag.at : grabTime(clip);
+          const [x, y] = valueAt(clip, 'position', at);
+          const originX = drag.kind === 'move' ? drag.originX : x;
+          const originY = drag.kind === 'move' ? drag.originY : y;
+          const shifted = drag.kind === 'move' && drag.moved;
+          dragRef.current = { kind: 'pinch', id: clip.id, startDist: gap, originScale: valueAt(clip, 'scale', at)[0], originX, originY, at };
           event.currentTarget.setPointerCapture(event.pointerId);
-          apply(
-            (seq) => ({ ...seq, clips: seq.clips.map((c) => (c.id === clip.id ? { ...c, x: originX, y: originY } : c)) }),
-            `scale:${clip.id}`,
-          );
+          if (shifted) {
+            apply(
+              (seq) => ({ ...seq, clips: seq.clips.map((c) => (c.id === clip.id ? setValue(c, 'position', at, [originX, originY], gap) : c)) }),
+              `scale:${clip.id}`,
+            );
+          }
         }
         return;
       }
@@ -363,7 +377,9 @@ export function PreviewStage() {
       const clip = textClips[i];
       if (hit(boundsRef.current.get(clip.id), point)) {
         setSelection([clip.id]);
-        dragRef.current = { kind: 'move', id: clip.id, startX: point.x, startY: point.y, originX: clip.x, originY: clip.y };
+        const at = grabTime(clip);
+        const [originX, originY] = valueAt(clip, 'position', at);
+        dragRef.current = { kind: 'move', id: clip.id, startX: point.x, startY: point.y, originX, originY, at };
         event.currentTarget.setPointerCapture(event.pointerId);
         return;
       }
@@ -375,7 +391,7 @@ export function PreviewStage() {
       const clip = clipAtTime(sequence, videoTracks[i].id, time);
       if (!clip) continue;
       setSelection([clip.id]);
-      dragRef.current = { kind: 'move', id: clip.id, startX: point.x, startY: point.y, originX: clip.x, originY: clip.y };
+      dragRef.current = { kind: 'move', id: clip.id, startX: point.x, startY: point.y, originX: clip.x, originY: clip.y, at: 0 };
       event.currentTarget.setPointerCapture(event.pointerId);
       return;
     }
@@ -393,7 +409,7 @@ export function PreviewStage() {
       apply(
         (seq) => ({
           ...seq,
-          clips: seq.clips.map((c) => (c.id === drag.id ? { ...c, scale, x: drag.originX, y: drag.originY } : c)),
+          clips: seq.clips.map((c) => (c.id === drag.id ? setValue(c, 'scale', drag.at, [scale], gap) : c)),
         }),
         `scale:${drag.id}`,
       );
@@ -444,13 +460,16 @@ export function PreviewStage() {
       return;
     }
 
+    // 選ぶつもりで押しただけのぶれで、キーが打たれないように。
+    if (!drag.moved && Math.hypot(point.x - drag.startX, point.y - drag.startY) < DRAG_SLOP) return;
+    drag.moved = true;
     const dx = (point.x - drag.startX) / sequence.width;
     const dy = (point.y - drag.startY) / sequence.height;
 
     apply(
       (seq) => ({
         ...seq,
-        clips: seq.clips.map((c) => (c.id === drag.id ? { ...c, x: drag.originX + dx, y: drag.originY + dy } : c)),
+        clips: seq.clips.map((c) => (c.id === drag.id ? setValue(c, 'position', drag.at, [drag.originX + dx, drag.originY + dy], gap) : c)),
       }),
       `${drag.kind}:${drag.id}`,
     );
@@ -584,9 +603,10 @@ export function PreviewStage() {
     const id = selection[0];
     const clip = id ? sequence.clips.find((c) => c.id === id) : null;
     if (!clip) return;
-    const next = Math.max(0.1, Math.min(6, clip.scale * (event.deltaY > 0 ? 0.96 : 1.04)));
+    const at = grabTime(clip);
+    const next = Math.max(0.1, Math.min(6, valueAt(clip, 'scale', at)[0] * (event.deltaY > 0 ? 0.96 : 1.04)));
     apply(
-      (seq) => ({ ...seq, clips: seq.clips.map((c) => (c.id === clip.id ? { ...c, scale: next } : c)) }),
+      (seq) => ({ ...seq, clips: seq.clips.map((c) => (c.id === clip.id ? setValue(c, 'scale', at, [next], gap) : c)) }),
       `scale:${clip.id}`,
     );
   };
@@ -762,6 +782,7 @@ function Transport({ guides, onToggleGuides }: { guides: boolean; onToggleGuides
           </button>
         </div>
         <div className="transport-tools">
+          <KeyButton className="icon-btn" />
           <button type="button" className="icon-btn" title={`再生ヘッドで分割${hint('split')}`} onClick={() => apply((seq) => splitAt(seq, player.time, selection))}>
             <Icon name="scissors" label="再生ヘッドで分割" />
           </button>

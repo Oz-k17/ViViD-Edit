@@ -15,6 +15,7 @@
  * すべて「新しい Sequence を返す純粋関数」。
  */
 
+import { headCut } from './keyframes';
 import { placeClips } from './editOps';
 import { uid } from './factory';
 import { addTrack, carve, clipsOnTrack, tracksOf } from './ops';
@@ -28,6 +29,9 @@ const SYNCED = ['start', 'duration', 'sourceIn', 'speed', 'fadeIn', 'fadeOut'] a
 function sameTiming(a: Clip, b: Clip): boolean {
   return SYNCED.every((key) => Math.abs((a[key] as number) - (b[key] as number)) < EPS);
 }
+
+/** つないだ相手に合わせると、頭が何秒ぶん切られるか（素材のどこから使うかの差）。長さが同じなら、中身をずらしただけ。 */
+const cutBetween = (own: Clip, other: Clip) => (Math.abs(own.duration - other.duration) < EPS ? 0 : (other.sourceIn - own.sourceIn) / (own.speed || 1));
 
 function timingOf(clip: Clip): Pick<Clip, (typeof SYNCED)[number]> {
   return {
@@ -219,7 +223,7 @@ function reconcileOnce(prev: Sequence, next: Sequence): Sequence {
       const pictureMoved = !before.picture || !sameTiming(before.picture, picture);
       const soundMoved = !before.sound || !sameTiming(before.sound, sound);
       // 動いた方に合わせる。両方動いた（＝食い違った）ときは映像に合わせる。
-      if (soundMoved && !pictureMoved) changes.set(picture.id, { ...picture, ...timingOf(sound) });
+      if (soundMoved && !pictureMoved) changes.set(picture.id, { ...headCut(picture, cutBetween(picture, sound)), ...timingOf(sound) });
       else changes.set(sound.id, { ...sound, ...timingOf(picture) });
       continue;
     }
@@ -242,7 +246,7 @@ function reconcileOnce(prev: Sequence, next: Sequence): Sequence {
     many.forEach((piece, i) => {
       const link = i === 0 ? linkId : uid('lk');
       changes.set(piece.id, { ...piece, linkId: link });
-      const twin: Clip = { ...structuredClone(single), ...timingOf(piece), linkId: link };
+      const twin: Clip = { ...headCut(structuredClone(single), cutBetween(single, piece)), ...timingOf(piece), linkId: link };
       if (i === 0) changes.set(single.id, twin);
       else born.push({ ...twin, id: uid('cl'), transitionIn: { type: 'none', duration: 0.5 } });
     });

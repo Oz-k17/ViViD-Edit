@@ -5,6 +5,7 @@
  * 動きはテロップ自身が持つ（保存した動きを消しても・別の端末で開いても、付けたテロップは変わらない）。
  */
 
+import { keyTimes, sampleKeys, restOf, type Key, type PoseProp, type PoseTracks } from './keyframes';
 import { splitTextContent, type TextAnimation, type TextProps } from './types';
 
 export type MotionOut = 'fade' | 'cut' | 'reverse';
@@ -27,6 +28,11 @@ export interface TextMotion {
   each: number;
   /** 消えるとき。reverse は、出てきたときの逆をたどる。 */
   out: MotionOut;
+  /**
+   * キーフレームで決めた動き。時刻は 0〜1（動きの長さに対する割合）、位置は px。最後（1）は必ずふつうの姿。
+   * あれば、はじめの姿と弾み方（scale 〜 fade）の代わりに使う。
+   */
+  keys?: PoseTracks;
 }
 
 const BASE: TextMotion = { scale: 1, x: 0, y: 0, rotate: 0, over: 0, swings: 0, fade: true, each: 0, out: 'fade' };
@@ -67,7 +73,13 @@ export interface MotionPose {
   y: number;
   rotate: number;
   alpha: number;
+  /** 水平比率と、回す・伸び縮みする中心（キーフレームの動きだけが使う）。 */
+  ratio: number;
+  ax: number;
+  ay: number;
 }
+
+const SETTLED: MotionPose = { scale: 1, x: 0, y: 0, rotate: 0, alpha: 1, ratio: 1, ax: 0, ay: 0 };
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
@@ -77,7 +89,8 @@ const SWING_LENGTH = 0.75;
 
 /** 進み具合 t（0〜1）での姿。1 でちょうどふつうの姿になる。 */
 export function motionPose(m: TextMotion, t: number): MotionPose {
-  if (t >= 1) return { scale: 1, x: 0, y: 0, rotate: 0, alpha: 1 };
+  if (t >= 1) return SETTLED;
+  if (m.keys) return keyedPose(m.keys, t);
   const at = clamp01(t);
   const alpha = m.fade ? Math.min(1, at * 3.5) : at > 0 || m.scale > 0 ? 1 : 0;
   const over = Math.max(0, m.over);
@@ -103,7 +116,34 @@ export function motionPose(m: TextMotion, t: number): MotionPose {
     scale = 1 + dir * extra;
     q = 1 + extra;
   }
-  return { scale: grows ? Math.max(0.001, scale) : 1, x: m.x * (1 - q), y: m.y * (1 - q), rotate: m.rotate * (1 - q), alpha };
+  return { scale: grows ? Math.max(0.001, scale) : 1, x: m.x * (1 - q), y: m.y * (1 - q), rotate: m.rotate * (1 - q), alpha, ratio: 1, ax: 0, ay: 0 };
+}
+
+/** 最後はふつうの姿になるよう、おわりのキーを足す。 */
+export const withEnd = (tracks: PoseTracks): PoseTracks =>
+  Object.fromEntries(Object.entries(tracks).map(([prop, keys]) => [prop, [...keys, { t: 1, v: restOf(prop as PoseProp) }]]));
+
+function keyedPose(tracks: PoseTracks, t: number): MotionPose {
+  const at = (prop: PoseProp) => {
+    const keys = tracks[prop];
+    return keys?.length ? sampleKeys([...keys, { t: 1, v: restOf(prop) }], t) : restOf(prop);
+  };
+  const [x, y] = at('position');
+  const [ax, ay] = at('anchor');
+  return { scale: Math.max(0.001, at('scale')[0]), x, y, rotate: at('rotate')[0], alpha: Math.max(0, Math.min(1, at('opacity')[0])), ratio: Math.max(0.001, at('ratio')[0]), ax, ay };
+}
+
+/** つまみで決めた動きを、そのままキーフレームにする（ここから直し始められるように）。 */
+export function motionKeys(m: TextMotion): PoseTracks {
+  const count = m.over > 0 ? Math.round(m.swings) + 1 : 0;
+  const total = 1 + SWING_LENGTH * count;
+  const times = [0, ...Array.from({ length: count }, (_, i) => (1 + SWING_LENGTH * i) / total)];
+  const poses = times.map((t) => ({ t, p: motionPose({ ...m, keys: undefined }, t) }));
+  const track = (pick: (p: MotionPose) => number[]): Key[] => poses.map(({ t, p }, i) => ({ t, v: pick(p), ease: i === 0 ? 'out' : 'smooth' }));
+  const moves = (keys: Key[], rest: number[]) => keys.some((k) => k.v.some((v, i) => Math.abs(v - rest[i]) > 1e-6));
+  const all: PoseTracks = { position: track((p) => [p.x, p.y]), scale: track((p) => [p.scale]), rotate: track((p) => [p.rotate]) };
+  if (m.fade) all.opacity = [{ t: 0, v: [0], ease: 'linear' }, { t: 0.28, v: [1] }];
+  return Object.fromEntries(Object.entries(all).filter(([prop, keys]) => moves(keys, restOf(prop as PoseProp))));
 }
 
 /** 文字の単位に分ける（結合した絵文字や濁点を割らない）。 */
@@ -145,11 +185,13 @@ export function entranceSeconds(text: TextProps, duration: number): number {
 }
 
 export function sameMotion(a: TextMotion | null | undefined, b: TextMotion): boolean {
-  return !!a && (Object.keys(BASE) as (keyof TextMotion)[]).every((k) => a[k] === b[k]);
+  return !!a && (Object.keys(BASE) as (keyof TextMotion)[]).every((k) => a[k] === b[k]) && JSON.stringify(a.keys ?? null) === JSON.stringify(b.keys ?? null);
 }
 
 /** 保存するときの端数（つまみの誤差）を落とす。 */
 export function tidyMotion(m: TextMotion): TextMotion {
   const r = (v: number, d: number) => Number(v.toFixed(d));
-  return { ...m, scale: r(m.scale, 2), x: Math.round(m.x), y: Math.round(m.y), rotate: Math.round(m.rotate), over: r(m.over, 2), swings: Math.round(m.swings), each: r(m.each, 3) };
+  const keys = m.keys && keyTimes(m.keys).length > 0 ? Object.fromEntries(Object.entries(m.keys).map(([prop, list]) => [prop, list.map((k) => ({ ...k, t: r(k.t, 4), v: k.v.map((v) => r(v, 4)) }))])) : undefined;
+  const { keys: _old, ...rest } = m;
+  return { ...rest, ...(keys ? { keys } : {}), scale: r(m.scale, 2), x: Math.round(m.x), y: Math.round(m.y), rotate: Math.round(m.rotate), over: r(m.over, 2), swings: Math.round(m.swings), each: r(m.each, 3) };
 }

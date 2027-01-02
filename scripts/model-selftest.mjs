@@ -3140,6 +3140,49 @@ eq('空文字', wrap('', 10), ['']);
   const sq = E.applyEffectSet({ clips: [{ id: 'v', kind: 'video', effects: [] }, { id: 't', kind: 'text', effects: [] }, { id: 'n', kind: 'nest', effects: [] }] }, ['v', 't', 'n'], set).clips; check('映像にだけ付く', sq.map((c) => c.effects.length).join() === '2,0,2' && E.partsOf(sq[0].effects).every((e) => !('id' in e)));
 }
 
+{
+  // キーフレーム
+  const K = await import('../src/model/keyframes.ts'); const F = await import('../src/model/factory.ts'); const O = await import('../src/model/ops.ts'); const ED = await import('../src/model/editOps.ts'); const N = await import('../src/model/nest.ts'); const RD = await import('../src/model/rippleDelete.ts'); const T = await import('../src/model/tempo.ts'); const L = await import('../src/model/links.ts'); const FX = await import('../src/model/effects.ts'); const ES = await import('../src/model/effectSet.ts'); const M = await import('../src/model/textMotion.ts');
+  const near = (a, b, e = 1e-6) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < e); const G = 1 / 60;
+  const ks = [{ t: 1, v: [0], ease: 'linear' }, { t: 2, v: [10], ease: 'hold' }, { t: 3, v: [20] }];
+  check('キーの前は最初の値・間は割合・後は最後の値', near([0, 1.5, 2.9, 3, 9].map((t) => K.sampleKeys(ks, t)[0]), [0, 5, 10, 20, 20]));
+  check('どの進み方も、両端はキーの値そのもので、途中は行き過ぎない', Object.keys(K.EASE_LABELS).every((ease) => { const q = [{ t: 0, v: [0], ease }, { t: 1, v: [1] }]; const all = Array.from({ length: 101 }, (_, i) => K.sampleKeys(q, i / 100)[0]); return all[0] === 0 && all[100] === 1 && all.every((v, i) => v >= 0 && v <= 1 && (i === 0 || v >= all[i - 1] - 1e-9)); }));
+  const seq0 = F.createSequence(); const tr = (k) => seq0.tracks.find((t) => t.kind === k).id; const text = { ...F.textClip(tr('text'), 2, 4, { content: 'あ' }), id: 'x', x: 0.1, y: 0.2, scale: 0.5 };
+  const put = (c, prop, t, v) => K.setValue(c, prop, t, v, G);
+  check('キーが無ければ、値はもとの値へ入る', put(text, 'position', 1, [0.3, 0.3]).x === 0.3 && !put(text, 'position', 1, [0.3, 0.3]).keys);
+  let c = K.toggleAll(text, 0.5, G); check('◆ 1 回で、位置・大きさ・回転・不透明度に打つ。見た目は変わらない', Object.keys(c.keys).join() === 'position,scale,rotate,opacity' && near(K.valueAt(c, 'position', 3), [0.1, 0.2]) && near(K.valueAt(c, 'scale', 0), [0.5]));
+  c = put(put(put(c, 'position', 2.5, [-0.3, 0.4]), 'scale', 2.5, [1]), 'rotate', 1.5, [90]); check('打ったあとに変えた値は、その時刻のキーになる', near(K.valueAt(c, 'position', 2.5), [-0.3, 0.4]) && near(K.valueAt(c, 'position', 1.5), [-0.1, 0.3]) && near(K.valueAt(c, 'scale', 2.5), [1]) && K.keyTimes(c.keys).join() === '0.5,1.5,2.5', K.keyTimes(c.keys).join());
+  check('まとめて位置を変えると、動きごと移る', near(K.valueAt({ ...c, x: c.x + 0.05 }, 'position', 2.5), [-0.25, 0.4]));
+  check('同じ所（半コマ以内）に打っても増えない', put(c, 'position', 2.505, [0, 0]).keys.position.length === 2);
+  check('不透明度 0 のテロップも、途中から見せられる', (() => { let o = K.toggleAll({ ...text, opacity: 0 }, 0, G); o = put(o, 'opacity', 1, [1]); return near(K.valueAt(o, 'opacity', 0), [0]) && near(K.valueAt(o, 'opacity', 1), [1]); })());
+  check('最後のキーを外すと、見えていた姿のまま止まる', (() => { let q = K.toggleKey(text, 'rotate', 1, G); q = put(q, 'rotate', 1, [30]); q = K.toggleKey(q, 'rotate', 1, G); return !q.keys && q.rotate === 30; })());
+  check('全部外すと、その時刻の姿で止まる', (() => { const q = K.clearKeys(c, 2.5); return !q.keys && near([q.x, q.y, q.scale, q.rotate], [-0.3, 0.4, 1, 90]); })());
+  check('キーの時刻を動かす・区間の進み方を変える', K.keyTimes(K.moveKeys(c, 2.5, 3.2, G).keys).join() === '0.5,1.5,3.2' && K.easeOf(K.setEase(c, 1, 'hold', G).keys, 1, G) === 'hold' && near(K.valueAt(K.setEase(c, 1, 'hold', G), 'position', 2.4), [0.1, 0.2]) && K.easeOf(c.keys, 3, G) === null);
+  check('縦横比の固定を外すと水平比率が持て、固定に戻すと消える', K.lockRatio(text, false).ratio === 1 && K.lockRatio(put(K.toggleAll(K.lockRatio(text, false), 0, G), 'ratio', 1, [2]), true).ratio === undefined && !K.lockRatio(put(K.toggleAll(K.lockRatio(text, false), 0, G), 'ratio', 1, [2]), true).keys.ratio);
+  // 切る・割る・抜く: 残った所の、タイムラインの同じ時刻の姿は変わらない
+  const fx = { id: 'f', type: 'zoom', intensity: 0.5, keys: [{ t: 0.5, v: [0] }, { t: 3, v: [1] }] }; const video = { ...F.baseClip('video', tr('video')), id: 'v', mediaId: 'm', start: 2, duration: 4, sourceIn: 5, effects: [fx] }; const seq = { ...seq0, clips: [c, video] };
+  const look = (k, time) => k.kind === 'text' ? [...K.valueAt(k, 'position', time - k.start), ...K.valueAt(k, 'rotate', time - k.start)] : [FX.effectIntensity(k.effects[0], time - k.start, k.duration)];
+  const same = (after, from, to, shift = 0) => ['text', 'video'].every((kind) => { const was = kind === 'text' ? c : video; for (let t = from; t < to; t += 0.05) { const k = after.clips.find((q) => q.kind === kind && t + shift >= q.start && t + shift < q.start + q.duration); if (!k || !near(look(k, t + shift), look(was, t), 1e-6)) return false; } return true; });
+  check('分割しても、同じ時刻の姿は変わらない（2 回割っても）', same(O.splitAt(O.splitAt(seq, 3.3), 4.1), 2.01, 5.99));
+  const trim = (s, side, d) => ['x', 'v'].reduce((q, id) => O.trimClip(q, id, side, d), s); check('頭を縮める・伸ばすとき、キーは画面の同じ時刻に残る', same(trim(seq, 'left', 1.2), 3.21, 5.99) && same(trim(seq, 'left', -1), 2.01, 5.99)); check('縮めてから戻すと、元どおり', same(trim(trim(seq, 'left', 2.2), 'left', -2.2), 2.01, 5.99));
+  check('頭を詰めて縮めても（リップルトリム）、残りの動きは同じ', same(['x', 'v'].reduce((q, id) => ED.rippleTrim(q, id, 'left', 1), seq), 3.01, 5.99, -1));
+  check('上書きで真ん中を削っても、左右の動きは同じ', (() => { const q = { ...seq, clips: ['text', 'video'].flatMap((k) => O.carve(seq.clips.filter((z) => z.kind === k), tr(k), 3, 4, '')) }; return q.clips.length === 4 && same(q, 2.01, 2.99) && same(q, 4.01, 5.99); })());
+  check('まとめて・頭を切って・解いても、動きは同じ', (() => { const n = N.nestClips(seq, ['x', 'v'], 'まとめ', 'n').sequence; const cut = O.trimClip(n, 'n', 'left', 1); return same(N.flattenNests(cut), 3.01, 5.99) && same(N.flattenNests(N.bakeNests(cut)), 3.01, 5.99); })());
+  check('リップル削除で途中の時間が抜けても、後ろの動きは映像に付いていく', (() => { const q = { ...seq, clips: [c, { ...video, duration: 1 }, { ...video, id: 'w', start: 3, duration: 1, sourceIn: 6, effects: [] }, { ...K.headCut(video, 2), id: 'z', start: 4, duration: 2, sourceIn: 7 }] }; const r = RD.deleteClips(q, ['w'], 'ripple'); return r.clips.find((k) => k.id === 'x').duration === 3 && same(r, 4.6, 5.99, -1); })());
+  check('間を詰めても（テンポ）、映像のエフェクトの続きは同じ', (() => { const r = T.removeRanges({ ...seq, clips: [video] }, 'v', [{ start: 3, end: 4 }]).sequence; const k = r.clips.find((q) => q.start > 2.5); return near([FX.effectIntensity(k.effects[0], 0.5, 2)], [FX.effectIntensity(fx, 2.5, 4)]); })());
+  const sq = { ...seq0, clips: [video] }; check('音の側の頭を縮めても、つないだ映像のキーはずれない。中身をずらしただけなら動かない', (() => { const link = { ...sq, clips: [{ ...video, linkId: 'l', muted: true }, { ...F.baseClip('audio', tr('audio')), id: 'a', mediaId: 'm', start: 2, duration: 4, sourceIn: 5, linkId: 'l' }] }; const r = L.reconcileLinks(link, O.trimClip(link, 'a', 'left', 1)).clips.find((k) => k.id === 'v'); const s2 = L.reconcileLinks(link, ED.slipClip(link, 'a', 1, 99)).clips.find((k) => k.id === 'v'); return r.start === 3 && near([r.effects[0].keys[0].t], [-0.5]) && s2.sourceIn === 6 && s2.effects[0].keys[0].t === 0.5; })());
+  check('速さを変えると、キーも同じ割合で縮む', near(K.stretchKeys(video, 0.5).effects[0].keys.map((k) => k.t), [0.25, 1.5]));
+  check('キーの無いクリップは、何も作り直さない', K.headCut({ ...video, effects: [] }, 1).effects.length === 0 && (() => { const q = { ...video, effects: [] }; return K.headCut(q, 1) === q; })());
+  check('見本の動きを写す。位置はそれぞれのまま', (() => { const q = K.copyKeys([c, { ...text, id: 'y', x: -0.2, y: 0 }, { ...video }], 'x', ['x', 'y', 'v']); return near(K.valueAt(q[1], 'position', 2.5), [-0.6, 0.2]) && !q[2].keys && q[1].keys !== c.keys; })());
+  // エフェクト
+  check('「頭だけ」などを、そのままの形でキーにできる', FX.EFFECT_SHAPES.concat([{ key: 'slow', timing: FX.SLOW_IN_TIMING }, { key: 'mid', timing: { start: 1, duration: 1.5, attack: 0.4, release: 0.5 } }]).every(({ key, timing }) => ['zoom', 'brightness'].every((type) => { const e = { id: 'e', type, intensity: 0.7, timing }; const q = { ...e, keys: FX.keysFromTiming(e, 4) }; for (let t = 0.005; t < 3.99; t += 0.01) { const edge = [timing.start, timing.start + timing.duration].some((z) => Math.abs(t - z) < 0.04); if (!edge && Math.abs(FX.effectIntensity(e, t, 4) - FX.effectIntensity(q, t, 4)) > 0.02) { console.log('  ずれ', key, type, t); return false; } } return true; })));
+  check('組み合わせの保存に、キーも入る', ES.addEffectSet([], ES.partsOf([fx]))[0].keys.length === 2);
+  // 動き作り
+  check('つまみで決めた動きを、そのままキーにできる（大きさ 4%・位置 12px 以内）', M.MOTION_STARTS.every(({ key, motion }) => { const q = { ...motion, keys: M.motionKeys(motion) }; for (let t = 0; t <= 1; t += 0.02) { const a = M.motionPose(motion, t), b = M.motionPose(q, t); if (Math.abs(a.scale - b.scale) > 0.04 || Math.abs(a.x - b.x) > 12 || Math.abs(a.y - b.y) > 12) { console.log('  ずれ', key, t, a, b); return false; } } return true; }));
+  const km = { ...M.DEFAULT_MOTION, keys: { rotate: [{ t: 0.5, v: [90] }] } }; check('キーの動きも、最後は必ずふつうの姿', M.motionPose(km, 1).rotate === 0 && M.motionPose(km, 0.2).rotate === 90 && Math.abs(M.motionPose(km, 0.999).rotate) < 1);
+  check('キーの違う動きは、別の動き', M.sameMotion(M.tidyMotion(km), M.tidyMotion(km)) && !M.sameMotion(km, M.DEFAULT_MOTION) && M.tidyMotion({ ...km, keys: {} }).keys === undefined);
+}
+
 let failed = 0;
 for (const r of results) {
   if (!r.ok) failed += 1;

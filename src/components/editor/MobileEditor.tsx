@@ -7,6 +7,7 @@ import { useApp } from '../../store/app';
 import { useEditor } from '../../store/editor';
 import { EffectsPanel } from './EffectsPanel';
 import { Inspector } from './Inspector';
+import { KeyButton } from './ClipTransform';
 import { MediaPanel } from './MediaPanel';
 import { MultiTimeline } from './MultiTimeline';
 import { PreviewStage } from './PreviewStage';
@@ -122,6 +123,7 @@ export function MobileEditor({
         <button type="button" onClick={onAddText}>
           <Icon name="plus" />テロップ
         </button>
+        <KeyButton label="キー" />
         <button type="button" onClick={split}>
           <Icon name="scissors" />分割
         </button>
