@@ -5,6 +5,7 @@ import { splitAt } from '../../model/ops';
 import { deleteClips, type DeleteMode } from '../../model/rippleDelete';
 import { useApp } from '../../store/app';
 import { useEditor } from '../../store/editor';
+import { EffectsPanel } from './EffectsPanel';
 import { Inspector } from './Inspector';
 import { MediaPanel } from './MediaPanel';
 import { MultiTimeline } from './MultiTimeline';
@@ -16,10 +17,11 @@ import { GettingStarted } from './GettingStarted';
 import { toast } from '../Toast';
 import { thumbStyle } from '../ui';
 
-type Sheet = 'media' | 'edit' | 'timeline';
+type Sheet = 'media' | 'effects' | 'edit' | 'timeline';
 
 const SHEETS: { value: Sheet; label: string }[] = [
   { value: 'media', label: '素材' },
+  { value: 'effects', label: 'エフェクト' },
   { value: 'edit', label: '編集' },
   { value: 'timeline', label: 'タイムライン' },
 ];
@@ -181,6 +183,7 @@ export function MobileEditor({
         {/* key で切り替えのたびに作り直し、中身が下からふわっと入る動きを毎回見せる */}
         <div key={sheet} className="mobile-sheet-body" hidden={collapsed}>
           {sheet === 'media' && <MediaPanel />}
+          {sheet === 'effects' && <EffectsPanel />}
           {sheet === 'edit' && <Inspector />}
           {sheet === 'timeline' && (
             <MultiTimeline pps={pps} setPps={setPps} onPickTransition={onPickTransition} compact />

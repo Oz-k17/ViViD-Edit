@@ -3101,6 +3101,22 @@ eq('空文字', wrap('', 10), ['']);
   check('狭い画面でも、真ん中は送らない', edgeSpeed(50, 100) === 0);
 }
 
+{
+  // エフェクトタブのトランジション
+  const T = await import('../src/model/transitions.ts');
+  const c = (id, trackId, start, duration, kind = 'video') => ({ id, trackId, start, duration, kind, transitionIn: { type: 'none', duration: 0.5 } });
+  const q = { tracks: [{ id: 'V1', kind: 'video' }, { id: 'V2', kind: 'video' }, { id: 'L', kind: 'video', locked: true }, { id: 'T', kind: 'text' }, { id: 'A', kind: 'audio' }], clips: [c('a', 'V1', 0, 5), c('b', 'V1', 5, 5), c('d', 'V1', 10, 0.3), c('far', 'V1', 20, 5), c('b2', 'V2', 5, 5), c('a2', 'V2', 0, 5), c('l1', 'L', 0, 5), c('l2', 'L', 5, 5), c('t1', 'T', 0, 5, 'text'), c('t2', 'T', 5, 5, 'text'), c('s1', 'A', 0, 5, 'audio'), c('s2', 'A', 5, 5, 'audio')] };
+  const seams = T.seamsOf(q); const at = (sel, time) => T.targetSeams(seams, q.clips, sel, time).map((s) => s.clipId).join();
+  check('継ぎ目は映像のくっついた所だけ（ロック・文字・音・隙間は含めない）', seams.map((s) => s.clipId).join() === 'b,d,b2', seams.map((s) => s.clipId).join());
+  check('選んでいなければ再生位置に近い継ぎ目。同じ時刻の段は一緒に', at([], 4) === 'b,b2' && at([], 99) === 'd', `${at([], 4)} / ${at([], 99)}`);
+  check('選んだ映像の頭。いくつでも。頭に無ければ終わり', at(['d'], 0) === 'd' && at(['b', 'd'], 0) === 'b,d' && at(['a'], 99) === 'b');
+  check('継ぎ目の無い映像を選んでいたら、よそには付けない', at(['far'], 4) === '');
+  check('文字や音だけを選んでいたら、再生位置で決める', at(['t2', 's2'], 4) === 'b,b2');
+  check('ドラッグは、近い継ぎ目だけ・その段だけ', T.seamNear(seams, 'V1', 5.4, 1)?.clipId === 'b' && T.seamNear(seams, 'V2', 5.4, 1)?.clipId === 'b2' && T.seamNear(seams, 'V1', 7.5, 1) === null && T.seamNear(seams, 'L', 5, 1) === null);
+  const r = T.setTransition(q, ['b', 'd'], { type: 'wipe' }).clips; const tr = (id) => r.find((x) => x.id === id).transitionIn;
+  check('まとめて付く。短いクリップでは長さを収める', tr('b').type === 'wipe' && tr('b').duration === 0.5 && tr('d').duration === 0.3 && tr('b2').type === 'none');
+}
+
 let failed = 0;
 for (const r of results) {
   if (!r.ok) failed += 1;

@@ -148,16 +148,17 @@ export const DEFAULT_SHORTCUTS: Record<ShortcutAction, string> = {
 export type LayoutMode = 'desktop' | 'mobile';
 
 /** 編集画面に置けるパネル。 */
-export type PanelId = 'media' | 'inspector' | 'timeline' | 'script';
+export type PanelId = 'media' | 'inspector' | 'timeline' | 'script' | 'effects';
 /** パネルを置ける場所。 */
 export type PanelSlot = 'left' | 'right' | 'bottom';
 
-export const PANEL_IDS: PanelId[] = ['media', 'script', 'inspector', 'timeline'];
+export const PANEL_IDS: PanelId[] = ['media', 'script', 'effects', 'inspector', 'timeline'];
 export const PANEL_SLOTS: PanelSlot[] = ['left', 'right', 'bottom'];
 
 export const PANEL_LABELS: Record<PanelId, string> = {
   media: '素材',
   script: '台本',
+  effects: 'エフェクト',
   inspector: 'インスペクタ',
   timeline: 'タイムライン',
 };
@@ -202,7 +203,7 @@ export function defaultDockHeight(): number {
 
 export const DEFAULT_PANELS: PanelLayout = {
   // 素材と台本は同じ場所に重ねてタブにする。どちらも「選んで持ってくる」側なので。
-  slots: { left: [group('media', 'script')], right: [group('inspector')], bottom: [group('timeline')] },
+  slots: { left: [group('media', 'script', 'effects')], right: [group('inspector')], bottom: [group('timeline')] },
   hidden: [],
   leftWidth: 290,
   rightWidth: 330,
@@ -268,6 +269,13 @@ export function sanitizePanels(layout: Partial<PanelLayout> | undefined): PanelL
   // 新しく増えたパネルが、古い設定のせいで消えたままにならないようにするため。
   for (const id of PANEL_IDS) {
     if (placed.has(id)) continue;
+    // 既定でタブに重ねてある相手（素材など）が出ていれば、そこへ重ねる。別に置くと、左の欄が上下に割れて狭くなる。
+    const mates = DEFAULT_PANELS.slots[homeSlotOf(id)].find((g) => g.panels.includes(id))?.panels ?? [];
+    const host = PANEL_SLOTS.flatMap((slot) => slots[slot]).find((g) => g.panels.some((p) => mates.includes(p)));
+    if (host) {
+      host.panels.push(id);
+      continue;
+    }
     slots[homeSlotOf(id)].push({ id: uid('g'), panels: [id], active: id });
   }
 

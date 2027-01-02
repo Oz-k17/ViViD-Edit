@@ -14,6 +14,7 @@ import { MultiTimeline } from '../components/editor/MultiTimeline';
 import { useTimelineActions } from '../components/editor/timelineActions';
 import { PreviewStage } from '../components/editor/PreviewStage';
 import { TopBar } from '../components/editor/TopBar';
+import { EffectsPanel } from '../components/editor/EffectsPanel';
 import { TransitionPicker } from '../components/editor/TransitionPicker';
 import { DockProvider, DockSlot, DockSplitter, useDockGrip } from '../components/editor/PanelDock';
 import { player } from '../engine/player';
@@ -64,6 +65,7 @@ function Workspace({
   const renderPanel = (id: PanelId) => {
     if (id === 'media') return <MediaPanel />;
     if (id === 'script') return <ScriptPanel />;
+    if (id === 'effects') return <EffectsPanel />;
     if (id === 'inspector') return <Inspector />;
     return (
       <TimelinePanel

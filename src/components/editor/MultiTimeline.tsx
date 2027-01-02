@@ -1,4 +1,6 @@
 import { screenScale, toLayout } from '../../engine/uiScale';
+import { seamNear, seamsOf, setTransition, type Seam } from '../../model/transitions';
+import { TRANSITION_META, type TransitionType } from '../../model/types';
 import { edgeSpeed } from '../../model/edgeScroll';
 import { inWindow, laneClips, laneWindow, needsNewView } from '../../model/laneWindow';
 import { markersOf, removeMarker, renameMarker } from '../../model/markers';
@@ -33,6 +35,10 @@ import type { ComponentProps } from 'react';
 import { TimelineDemo } from '../demos';
 
 export const MEDIA_DND_TYPE = 'application/x-vivid-media';
+/** 「エフェクト」タブから継ぎ目へ運ぶ、トランジションの種類。 */
+export const TRANSITION_DND_TYPE = 'application/x-vivid-transition';
+/** 継ぎ目からこの近さ（px）で離せば付く。 */
+const SEAM_PX = 60;
 /** 複数の素材をまとめてドラッグするときの id の配列（JSON）。単体の `MEDIA_DND_TYPE` も併せて入れる。 */
 export const MEDIA_LIST_DND_TYPE = 'application/x-vivid-media-list';
 
@@ -1016,9 +1022,23 @@ function Lane({
   const accepts = (kind: string) =>
     (track.kind === 'audio' && kind === 'audio') || (track.kind === 'video' && (kind === 'video' || kind === 'image'));
 
+  /** トランジションを運んできたとき、付ける継ぎ目（無ければ null）。 */
+  const [seam, setSeam] = useState<Seam | null>(null);
+  const seamAt = (event: React.DragEvent<HTMLDivElement>) => {
+    const x = toLayout(event.clientX - event.currentTarget.getBoundingClientRect().left);
+    return seamNear(seamsOf(sequence), track.id, x / pps, SEAM_PX / pps);
+  };
+
   const onDrop = (event: React.DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     setDropping(false);
+    if (event.dataTransfer.types.includes(TRANSITION_DND_TYPE)) {
+      const target = seamAt(event);
+      const type = event.dataTransfer.getData(TRANSITION_DND_TYPE) as TransitionType;
+      setSeam(null);
+      if (target && type in TRANSITION_META) apply((seq) => setTransition(seq, [target.clipId], { type }));
+      return;
+    }
     const assets = draggedMediaIds(event.dataTransfer)
       .map((id) => mediaRegistry.get(id))
       .filter((a): a is NonNullable<typeof a> => !!a && accepts(a.kind));
@@ -1045,14 +1065,26 @@ function Lane({
       style={{ height: laneHeight(track, compact, rowScale) }}
       onPointerDown={(e) => e.button === 0 && e.target === e.currentTarget && onEmptyPointerDown(e)}
       onDragOver={(e) => {
+        if (e.dataTransfer.types.includes(TRANSITION_DND_TYPE)) {
+          const target = seamAt(e);
+          if (target) e.preventDefault();
+          if (target?.clipId !== seam?.clipId) setSeam(target);
+          return;
+        }
         if (e.dataTransfer.types.includes(MEDIA_DND_TYPE) || e.dataTransfer.types.includes(MEDIA_LIST_DND_TYPE)) {
           e.preventDefault();
           setDropping(true);
         }
       }}
-      onDragLeave={() => setDropping(false)}
+      onDragLeave={(e) => {
+        // 段の中のクリップへ移っただけのときは、印を消さない（ちらつく）。
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+        setDropping(false);
+        setSeam(null);
+      }}
       onDrop={onDrop}
     >
+      {seam && <span className="tl-seam" style={{ left: seam.time * pps }} aria-hidden />}
       {clips.length === 0 && <span className="tl-lane-empty">{track.kind === 'text' ? 'テロップ' : '素材をドラッグ'}</span>}
       {shown.map(({ clip, joined }) => {
         const asset = mediaRegistry.get(clip.mediaId);
