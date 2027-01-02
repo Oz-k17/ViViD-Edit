@@ -7,7 +7,7 @@ import { Panel } from '../components/ui';
 import { player } from '../engine/player';
 import { textClip } from '../model/factory';
 import { tracksOf } from '../model/ops';
-import { addTextClip } from '../model/textBulk';
+import { CLEAR_LOOK, addTextClip, applyTextLook } from '../model/textBulk';
 import { useApp, type Template } from '../store/app';
 import { useEditor } from '../store/editor';
 
@@ -32,14 +32,10 @@ export default function TemplatesPage() {
   /** テロップスタイル: 選択中のテロップに当てる。無ければ再生ヘッド位置に新規作成。 */
   const applyTemplate = (template: Template) => {
     if (template.kind === 'text') {
-      const target = sequence.clips.find((c) => selection.includes(c.id) && c.kind === 'text');
-      if (target) {
-        apply((seq) => ({
-          ...seq,
-          clips: seq.clips.map((c) =>
-            c.id === target.id ? { ...c, text: { ...template.text, content: c.text?.content ?? template.text.content } } : c,
-          ),
-        }));
+      const targets = sequence.clips.filter((c) => selection.includes(c.id) && c.kind === 'text').map((c) => c.id);
+      if (targets.length > 0) {
+        // いくつ選んでいても、全部に当てる。文字・種類・話す人はそのまま。
+        apply((seq) => applyTextLook(seq, targets, { ...CLEAR_LOOK, ...template.text }));
       } else {
         const track = tracksOf(sequence, 'text')[0];
         if (!track) return;

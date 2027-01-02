@@ -24,7 +24,7 @@ import { Icon } from '../Icon';
 const SPEAKER_DOT: Record<string, string> = { '1': '#5cd6ff', '2': '#ffb347' };
 
 export function ScriptPanel() {
-  const { sequence, selection, setSelection, apply } = useEditor();
+  const { sequence, selection, setSelection, toggleSelection, apply } = useEditor();
   const learning = useCaptionLearning();
 
   const { texts, audios, visuals } = useMemo(() => {
@@ -39,6 +39,12 @@ export function ScriptPanel() {
   const pick = (clip: Clip) => {
     setSelection([clip.id]);
     player.seek(clip.start + 0.05);
+  };
+
+  /** 行を押した。Shift を押していれば選び足す（もう 1 度で外す。タイムラインと同じ）。 */
+  const press = (clip: Clip, event: React.PointerEvent) => {
+    if (adding(event)) toggleSelection(clip.id, true);
+    else pick(clip);
   };
 
   const write = (clip: Clip, content: string) => {
@@ -73,7 +79,8 @@ export function ScriptPanel() {
                 <li
                   key={clip.id}
                   className={selection.includes(clip.id) ? 'script-row selected' : 'script-row'}
-                  onPointerDown={() => pick(clip)}
+                  onPointerDown={(e) => press(clip, e)}
+                  onMouseDownCapture={keepFocus}
                 >
                   <div className="script-meta">
                     {clip.text?.speaker && (
@@ -83,7 +90,7 @@ export function ScriptPanel() {
                         title={`話者${clip.text.speaker}`}
                       />
                     )}
-                    <button type="button" className="script-at" onClick={() => pick(clip)}>
+                    <button type="button" className="script-at" onClick={(e) => e.detail === 0 && pick(clip)}>
                       {formatTime(clip.start)}
                     </button>
                     <span className={short ? 'script-span short' : 'script-span'} title={short ? '読むには短すぎます' : ''}>
@@ -111,19 +118,28 @@ export function ScriptPanel() {
 
           <Section label="音" count={audios.length}>
             {audios.map((clip) => (
-              <MediaRow key={clip.id} clip={clip} selected={selection.includes(clip.id)} onPick={pick} onDrop={drop} />
+              <MediaRow key={clip.id} clip={clip} selected={selection.includes(clip.id)} onPress={press} onPressKey={pick} onDrop={drop} />
             ))}
           </Section>
 
           <Section label="映像" count={visuals.length}>
             {visuals.map((clip) => (
-              <MediaRow key={clip.id} clip={clip} selected={selection.includes(clip.id)} onPick={pick} onDrop={drop} />
+              <MediaRow key={clip.id} clip={clip} selected={selection.includes(clip.id)} onPress={press} onPressKey={pick} onDrop={drop} />
             ))}
           </Section>
         </>
       )}
     </Panel>
   );
+}
+
+/** Shift+クリックで選び足すときは、文字の欄に入らない（入ると、その行だけが選ばれ直すため）。 */
+function keepFocus(event: React.MouseEvent) {
+  if (adding(event)) event.preventDefault();
+}
+/** 選び足す押し方か。いま打っている文字の欄の中の Shift+クリックは、文字の範囲を選ぶ操作なので除く。 */
+function adding(event: React.MouseEvent | React.PointerEvent): boolean {
+  return event.shiftKey && event.target !== document.activeElement;
 }
 
 function Section({ label, count, children }: { label: string; count: number; children: React.ReactNode }) {
@@ -142,19 +158,22 @@ function Section({ label, count, children }: { label: string; count: number; chi
 function MediaRow({
   clip,
   selected,
-  onPick,
+  onPress,
+  onPressKey,
   onDrop,
 }: {
   clip: Clip;
   selected: boolean;
-  onPick: (clip: Clip) => void;
+  onPress: (clip: Clip, event: React.PointerEvent) => void;
+  /** キーボードで押したとき。 */
+  onPressKey: (clip: Clip) => void;
   onDrop: (clip: Clip) => void;
 }) {
   const name = clip.mediaId ? (mediaRegistry.get(clip.mediaId)?.name ?? clip.mediaId) : '（素材なし）';
   return (
-    <li className={selected ? 'script-row selected' : 'script-row'} onPointerDown={() => onPick(clip)}>
+    <li className={selected ? 'script-row selected' : 'script-row'} onPointerDown={(e) => onPress(clip, e)} onMouseDownCapture={keepFocus}>
       <div className="script-meta">
-        <button type="button" className="script-at" onClick={() => onPick(clip)}>
+        <button type="button" className="script-at" onClick={(e) => e.detail === 0 && onPressKey(clip)}>
           {formatTime(clip.start)}
         </button>
         <span className="script-span">{clip.duration.toFixed(1)}s</span>

@@ -129,11 +129,11 @@ function InspectorBody() {
     // 選んだ中のテロップ（時刻順）。2 つ以上あれば、見た目をまとめて変える欄を出す。
     const texts = clips.filter((c) => c.kind === 'text' && c.text).sort((a, b) => a.start - b.start);
     return (
-      <Panel title={`${clips.length} 個のクリップ`}>
+      <Panel title={texts.length === clips.length ? `テロップ ${clips.length} 個` : `${clips.length} 個のクリップ`}>
         {texts.length > 1 && (
           <BulkText clips={texts} cursorRef={cursorRef} />
         )}
-        <EmptyHint>複数選択中です。まとめて移動・削除できます。</EmptyHint>
+        {texts.length < 2 && <EmptyHint>複数選択中です。まとめて移動・削除できます。</EmptyHint>}
         <button
           type="button"
           className="wide"
@@ -1644,38 +1644,41 @@ function BulkText({ clips, cursorRef }: { clips: Clip[]; cursorRef: CursorRef })
   const [done, setDone] = useState(false);
   return (
     <div className="bulk-text">
-      <p className="small">
-        <strong>選んだテロップ {clips.length} 個に、まとめて当てます。</strong>
-        <span className="muted"> 変えた項目だけが全部に当たり、文字の中身はそのままです。</span>
-      </p>
-      <Field label="見本にするテロップ">
-        <select
-          value={sample.id}
-          onChange={(e) => {
-            setSampleId(e.target.value);
-            setDone(false);
+      <p className="muted small">変えた項目だけが、{clips.length} 個ぜんぶに当たります。</p>
+      <TextTab key={sample.id} clip={sample} text={sample.text!} cursorRef={cursorRef} bulkIds={clips.map((c) => c.id)} />
+      <InspectorSection
+        id="text.sample"
+        title="1 つの見た目にそろえる"
+        help="選んだテロップの 1 つを見本にして、色・フチ・フォント・大きさ・動きなどを、選んだ全部に写します。文字と位置はそのままです。"
+      >
+        <Field label="見本にするテロップ">
+          <select
+            value={sample.id}
+            onChange={(e) => {
+              setSampleId(e.target.value);
+              setDone(false);
+            }}
+          >
+            {clips.map((c) => (
+              <option key={c.id} value={c.id}>
+                {formatTime(c.start)} {previewText(c.text!.content).replace(/\n/g, ' ').slice(0, 18)}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <button
+          type="button"
+          className="wide"
+          title="見本のテロップの、色・フチ・フォント・大きさ・動きなどを、選んだ全部に写します（文字と位置はそのまま）"
+          onClick={() => {
+            apply((seq) => applyTextLook(seq, clips.map((c) => c.id), { ...CLEAR_LOOK, ...sample.text! }));
+            setDone(true);
           }}
         >
-          {clips.map((c) => (
-            <option key={c.id} value={c.id}>
-              {formatTime(c.start)} {previewText(c.text!.content).replace(/\n/g, ' ').slice(0, 18)}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <button
-        type="button"
-        className="wide"
-        title="見本のテロップの、色・フチ・フォント・大きさ・動きなどを、選んだ全部に写します（文字と位置はそのまま）"
-        onClick={() => {
-          apply((seq) => applyTextLook(seq, clips.map((c) => c.id), { ...CLEAR_LOOK, ...sample.text! }));
-          setDone(true);
-        }}
-      >
-        <Icon name="layers" />見本と同じ見た目にそろえる
-      </button>
-      {done && <p className="muted small">そろえました（「元に戻す」1 回で戻せます）</p>}
-      <TextTab key={sample.id} clip={sample} text={sample.text!} cursorRef={cursorRef} bulkIds={clips.map((c) => c.id)} />
+          <Icon name="layers" />見本と同じ見た目にそろえる
+        </button>
+        {done && <p className="muted small">そろえました（「元に戻す」1 回で戻せます）</p>}
+      </InspectorSection>
     </div>
   );
 }

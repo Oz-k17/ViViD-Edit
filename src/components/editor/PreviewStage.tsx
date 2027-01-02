@@ -68,7 +68,7 @@ const SNAP_RATIO = 0.012;
 
 
 export function PreviewStage() {
-  const { sequence, selection, setSelection, apply, cropTarget, setCropTarget, cropRatio, setCropRatio } = useEditor();
+  const { sequence, selection, setSelection, toggleSelection, apply, cropTarget, setCropTarget, cropRatio, setCropRatio } = useEditor();
   /**
    * 範囲指定中の手の役割。
    * 'size' … いままでどおり。つまみで大きさ、内側で位置、外側で引き直し
@@ -328,6 +328,19 @@ export function PreviewStage() {
     const time = player.time;
 
     if (beginCropSelect(event, point)) return;
+
+    // Shift+クリック: テロップ（無ければ、いちばん上の映像）を選び足す。もう 1 度で外す。タイムラインと同じ。
+    if (event.shiftKey) {
+      const shown = sequence.clips.filter((c) => time >= c.start && time < clipEnd(c));
+      const text = shown.filter((c) => c.kind === 'text' && hit(boundsRef.current.get(c.id), point)).at(-1);
+      const tracks = sequence.tracks.filter((t) => t.kind === 'video' && !t.hidden);
+      // 文字を選んでいる途中に、外して後ろの映像まで選ばないようにする。
+      const picking = selection.some((id) => sequence.clips.find((c) => c.id === id)?.kind === 'text');
+      const video = picking ? undefined : tracks.map((t) => clipAtTime(sequence, t.id, time)).filter((c) => !!c).at(-1);
+      const target = text ?? video;
+      if (target) toggleSelection(target.id, true);
+      return;
+    }
 
     // 選択中クリップのクロップ枠を最優先で掴む（つまみ → 枠の中、の順）
     for (const id of selection) {
