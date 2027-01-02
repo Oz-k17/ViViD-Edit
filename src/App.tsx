@@ -7,7 +7,7 @@ import ProjectsPage from './pages/ProjectsPage';
 import SettingsPage from './pages/SettingsPage';
 import TemplatesPage from './pages/TemplatesPage';
 import OutputsPage from './pages/OutputsPage';
-import TextStylePage from './pages/TextStylePage';
+import CraftPage from './pages/craft/CraftPage';
 import { AppProvider } from './store/app';
 import { EditorProvider } from './store/editor';
 import { ToastHost } from './components/Toast';
@@ -26,7 +26,9 @@ export default function App() {
             '/projects': () => <ProjectsPage />,
             '/media-library': () => <MediaLibraryPage />,
             '/templates': () => <TemplatesPage />,
-            '/text-styles': () => <TextStylePage />,
+            '/craft': () => <CraftPage />,
+            // 前の名前（しおりやお知らせから来た人のため）
+            '/text-styles': () => <CraftPage />,
             '/outputs': () => <OutputsPage />,
             '/settings': () => <SettingsPage />,
           }}

@@ -49,6 +49,7 @@ export const CLEAR_LOOK: Partial<TextProps> = {
   strokeWidth2: undefined,
   fit: undefined,
   frame: undefined,
+  motion: undefined,
 };
 
 /** 選んだテロップ全部へ、同じ見た目の変更を当てる。渡した項目だけが変わり、文字は変わらない。 */

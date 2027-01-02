@@ -111,7 +111,9 @@ export type TextAnimation =
   | 'bounce'
   | 'typewriter'
   | 'wipe'
-  | 'shake';
+  | 'shake'
+  /** 自分で作った動き。中身は `TextProps.motion`。 */
+  | 'custom';
 
 /**
  * テロップの役割。字幕なし版を書き出すときに、消すものと残すものを分ける。
@@ -183,6 +185,8 @@ export interface TextProps {
   maxWidth: number;
   animation: TextAnimation;
   animationDuration: number;
+  /** `animation` が 'custom' のときの動き（素材加工の画面で作る）。 */
+  motion?: import('./textMotion').TextMotion | null;
   /**
    * 外側の縁。内側（strokeColor）のさらに外に重ねる。
    * 「本文の色 → 白 → 黒」のような 3 層の縁取りを作るために要る。
@@ -383,6 +387,7 @@ export const TEXT_ANIMATION_LABELS: Record<TextAnimation, string> = {
   typewriter: 'タイプライター',
   wipe: 'ワイプ',
   shake: 'ブレ',
+  custom: '自分の動き',
 };
 
 /**

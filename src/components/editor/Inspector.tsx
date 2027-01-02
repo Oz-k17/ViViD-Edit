@@ -21,7 +21,7 @@ import { tempoPlan, voiceFeatures, type FeatureTrack } from '../../engine/tempoP
 import { partnerOf, separateSound, unlinkClips } from '../../model/links';
 import { canJoin, flattenNests, joinClips, nestClips, nestedLength, unnestClip } from '../../model/nest';
 import { clipsOnTrack } from '../../model/ops';
-import { DEFAULT_EFFECT_TIMING, EFFECT_SHAPES, SLOW_IN_TIMING, type EffectTiming } from '../../model/effects';
+import { SLOW_IN_TIMING, type EffectTiming } from '../../model/effects';
 import {
   buildCaptionClips,
   cuesByPart,
@@ -75,6 +75,10 @@ import { TransitionHint, TransitionName } from './TransitionPicker';
 import { Hint } from '../Hint';
 import { EffectDemo, TextDemo, ThreeBandDemo, TimelineDemo } from '../demos';
 import { InspectorSection } from './InspectorSection';
+import { EffectTimingRow } from './EffectTimingRow';
+import { addEffectSet, partsOf } from '../../model/effectSet';
+import { entranceSeconds, motionOf, sameMotion } from '../../model/textMotion';
+import { openCraft } from '../../store/craft';
 import { MarkerList } from './MarkerList';
 import { SHOW_CAPTIONS_EVENT, takeCaptionsWanted } from './AutoFinishDialog';
 import { captionTargets } from '../../model/autoFinish';
@@ -1291,6 +1295,7 @@ function EffectsTab({ clip }: { clip: Clip }) {
   const missing = unsupportedEffectTypes(clip.effects);
   const easy = useEasy();
   const look = activeLook(clip.effects);
+  const mySets = useApp().templates.filter((t) => t.kind === 'effect');
   const motionCount = clip.effects.filter((e) => MOTION_EFFECTS.includes(e.type)).length;
   const colorCount = clip.effects.length - motionCount;
   return (
@@ -1353,12 +1358,29 @@ function EffectsTab({ clip }: { clip: Clip }) {
                 </li>
               ))}
             </ul>
-            <button type="button" className="wide ghost" onClick={() => patch({ effects: [] })}>
-              エフェクトをすべて外す
-            </button>
+            <div className="two-col">
+              <button type="button" className="ghost" onClick={() => patch({ effects: [] })}>
+                すべて外す
+              </button>
+              <button type="button" className="ghost" title="この組み合わせを、素材加工の画面で直して保存します" onClick={() => openCraft('effect', { effects: partsOf(clip.effects) })}>
+                組み合わせを保存
+              </button>
+            </div>
           </>
         )}
       </InspectorSection>
+
+      {mySets.length > 0 && (
+        <InspectorSection id="fx.mine" title="自分のエフェクト" defaultOpen summary={`${mySets.length} 個`}>
+          <div className="chip-row wrap">
+            {mySets.map((t) => (
+              <button key={t.id} type="button" className="chip" onClick={() => t.kind === 'effect' && patch({ effects: addEffectSet(clip.effects, t.effects) })}>
+                <Icon name="plus" size={15} />{t.name}
+              </button>
+            ))}
+          </div>
+        </InspectorSection>
+      )}
 
       <InspectorSection
         id="fx.look"
@@ -1448,98 +1470,6 @@ function EffectsTab({ clip }: { clip: Clip }) {
 }
 
 /**
- * 1 つのエフェクトを「いつ効かせるか」。
- *
- * 掛けたら最後まで掛かりっぱなし、だと作れないものが多い。
- * 頭だけ寄る・決めの所で一瞬・ゆっくり入る、はどれも時間で変わる。
- * よく使う形は押すだけにして、細かい所はそのあと数字で動かす。
- */
-function EffectTimingRow({
-  effect,
-  duration,
-  onChange,
-}: {
-  effect: Effect;
-  duration: number;
-  onChange: (timing: EffectTiming | null) => void;
-}) {
-  const timing = effect.timing ?? null;
-  const set = (patch: Partial<EffectTiming>) => onChange({ ...(timing ?? DEFAULT_EFFECT_TIMING), ...patch });
-  const same = (a: EffectTiming, b: EffectTiming) =>
-    a.start === b.start && a.duration === b.duration && a.attack === b.attack && a.release === b.release;
-
-  return (
-    <div className="effect-timing">
-      <div className="chip-row wrap">
-        <button
-          type="button"
-          className={timing === null ? 'chip active' : 'chip'}
-          onClick={() => onChange(null)}
-          title="時間で変えない（クリップ全体に一定で掛かる）"
-        >
-          ずっと
-        </button>
-        {EFFECT_SHAPES.filter((shape) => shape.key !== 'always').map((shape) => (
-          <button
-            key={shape.key}
-            type="button"
-            className={timing && same(timing, shape.timing) ? 'chip active' : 'chip'}
-            onClick={() => onChange({ ...shape.timing })}
-            title={shape.hint}
-          >
-            {shape.label}
-          </button>
-        ))}
-      </div>
-      {timing && (
-        <div className="two-col">
-          <Field label="いつから" hint="秒">
-            <Slider
-              value={timing.start}
-              min={0}
-              max={Math.max(0.5, duration)}
-              step={0.05}
-              onChange={(start) => set({ start })}
-              format={(v) => v.toFixed(2)}
-            />
-          </Field>
-          <Field label="どれだけ" hint="0 で最後まで">
-            <Slider
-              value={timing.duration}
-              min={0}
-              max={Math.max(0.5, duration)}
-              step={0.05}
-              onChange={(d) => set({ duration: d })}
-              format={(v) => (v <= 0 ? '最後まで' : v.toFixed(2))}
-            />
-          </Field>
-          <Field label="立ち上がり" hint="秒">
-            <Slider
-              value={timing.attack}
-              min={0}
-              max={2}
-              step={0.02}
-              onChange={(attack) => set({ attack })}
-              format={(v) => v.toFixed(2)}
-            />
-          </Field>
-          <Field label="抜け" hint="秒">
-            <Slider
-              value={timing.release}
-              min={0}
-              max={2}
-              step={0.02}
-              onChange={(release) => set({ release })}
-              format={(v) => v.toFixed(2)}
-            />
-          </Field>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/**
  * テロップの入場の動きを、その場で一度だけ見せる。頭へ戻して再生し、動き終わったら止める。
  * 選び直すたびに文字がどう入ってくるかを、再生ボタンを探さずに確かめられる。
  */
@@ -1578,6 +1508,7 @@ const ANIMATION_DESC: Record<TextAnimation, string> = {
   zoom: '大きい所から縮んで収まります。見出しや衝撃の一言に。',
   bounce: '上から落ちて、弾んで止まります。',
   shake: '出た瞬間に短く震えます。ツッコミ・驚きに。',
+  custom: '素材加工の画面で作った動きです。',
 };
 
 function AnimationHint({ animation, text, children }: { animation: TextAnimation; text: TextProps; children: React.ReactNode }) {
@@ -1696,6 +1627,8 @@ function TextTab({ clip, text, cursorRef, bulkIds }: { clip: Clip; text: TextPro
   const fontOptions = useFontOptions(text.fontFamily);
   const [savedStyle, setSavedStyle] = useState<string | null>(null);
   const myStyles = templates.filter((t) => t.kind === 'text');
+  const motions = templates.filter((t) => t.kind === 'motion');
+  const myMotion = text.animation === 'custom' ? motions.find((t) => t.kind === 'motion' && sameMotion(text.motion, t.motion)) : undefined;
   const easy = useEasy();
   const set = (changes: Partial<TextProps>, key?: string) =>
     bulkIds
@@ -1908,8 +1841,36 @@ function TextTab({ clip, text, cursorRef, bulkIds }: { clip: Clip; text: TextPro
         id="text.motion"
         title="出てくるときの動き"
         defaultOpen
-        summary={text.animation === 'none' ? 'なし' : `${TEXT_ANIMATION_LABELS[text.animation]} ${text.animationDuration.toFixed(2)}s`}
+        summary={text.animation === 'none' ? 'なし' : `${myMotion?.name ?? TEXT_ANIMATION_LABELS[text.animation]} ${text.animationDuration.toFixed(2)}s`}
       >
+        {(motions.length > 0 || text.animation === 'custom') && (
+          <div className="style-group">
+            <span className="style-group-label">自分の動き</span>
+            <div className="chip-row wrap">
+              {text.animation === 'custom' && !myMotion && (
+                <button type="button" className="chip active">
+                  保存していない動き
+                </button>
+              )}
+              {motions.map((t) =>
+                t.kind === 'motion' ? (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className={myMotion?.id === t.id ? 'chip active' : 'chip'}
+                    onClick={() => {
+                      const next = { animation: 'custom' as const, motion: t.motion, animationDuration: t.duration };
+                      set(next);
+                      previewEntrance(clip, entranceSeconds({ ...text, ...next }, clip.duration));
+                    }}
+                  >
+                    {t.name}
+                  </button>
+                ) : null,
+              )}
+            </div>
+          </div>
+        )}
         {ANIMATION_GROUPS.map((g) => (
           <div key={g.label} className="style-group">
             <span className="style-group-label">{g.label}</span>
@@ -1920,7 +1881,7 @@ function TextTab({ clip, text, cursorRef, bulkIds }: { clip: Clip; text: TextPro
                     type="button"
                     className={text.animation === animation ? 'chip active' : 'chip'}
                     onClick={() => {
-                      set({ animation });
+                      set({ animation, motion: undefined });
                       if (animation !== 'none') previewEntrance(clip, text.animationDuration);
                     }}
                   >
@@ -1945,9 +1906,17 @@ function TextTab({ clip, text, cursorRef, bulkIds }: { clip: Clip; text: TextPro
           type="button"
           className="wide ghost"
           title="このテロップの頭から、入ってくる動きを再生します"
-          onClick={() => previewEntrance(clip, text.animationDuration)}
+          onClick={() => previewEntrance(clip, entranceSeconds(text, clip.duration))}
         >
           <Icon name="play" />動きを確認
+        </button>
+        <button
+          type="button"
+          className="wide ghost"
+          title="ふくらみ・速さ・向き・1 文字ずつなどを、素材加工の画面で決めます"
+          onClick={() => openCraft('motion', { motion: { ...motionOf(text), text } })}
+        >
+          この動きを細かく直す
         </button>
       </InspectorSection>
 

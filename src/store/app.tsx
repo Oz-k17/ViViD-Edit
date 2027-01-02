@@ -11,6 +11,8 @@ import { setLang, type Lang } from '../i18n';
 import { uid } from '../model/factory';
 import type { AspectKey, Sequence, TextProps } from '../model/types';
 import type { Kit, KitBands } from '../model/kit';
+import type { EffectPart } from '../model/effectSet';
+import type { TextMotion } from '../model/textMotion';
 import { addEntry, countHits, type DictEntry } from '../model/dictionary';
 import { migrateStorageKey } from './storage';
 import {
@@ -413,7 +415,29 @@ export interface KitTemplate {
   createdAt: number;
 }
 
-export type Template = TextTemplate | LayoutTemplate | KitTemplate;
+/** 自分で作ったテロップの動き（素材加工の画面）。model/textMotion.ts。 */
+export interface MotionTemplate {
+  id: string;
+  kind: 'motion';
+  name: string;
+  motion: TextMotion;
+  /** 1 文字（まとめてなら全体）が動く秒数。 */
+  duration: number;
+  createdAt: number;
+}
+
+/** 自分で作った映像エフェクトの組み合わせ（素材加工の画面）。model/effectSet.ts。 */
+export interface EffectTemplate {
+  id: string;
+  kind: 'effect';
+  name: string;
+  effects: EffectPart[];
+  createdAt: number;
+}
+
+export type Template = TextTemplate | LayoutTemplate | KitTemplate | MotionTemplate | EffectTemplate;
+/** 保存する前の形（id と作った日時は、保存するときに付く）。 */
+export type NewTemplate = Template extends infer T ? (T extends Template ? Omit<T, 'id' | 'createdAt'> : never) : never;
 
 // 使う人ごとに分ける。既定の人は昔のキーのまま（`profile.ts` を見よ）。
 const SETTINGS_KEY = scopedKey('vivid.settings');
@@ -480,9 +504,9 @@ interface AppApi {
   updatePanels: (patch: Partial<PanelLayout>) => void;
   resetPanels: () => void;
   templates: Template[];
-  addTemplate: (
-    template: Omit<TextTemplate, 'id' | 'createdAt'> | Omit<LayoutTemplate, 'id' | 'createdAt'> | Omit<KitTemplate, 'id' | 'createdAt'>,
-  ) => Template;
+  addTemplate: (template: NewTemplate) => Template;
+  /** 動き・映像エフェクトの中身を書き換える（素材加工の画面から）。 */
+  replaceTemplate: (id: string, template: NewTemplate) => void;
   removeTemplate: (id: string) => void;
   renameTemplate: (id: string, name: string) => void;
   /** テロップスタイルの中身を書き換える（テキストスタイルの画面から）。 */
@@ -684,6 +708,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setTemplates((prev) => prev.map((t) => (t.id === id && t.kind === 'text' ? { ...t, text } : t)));
   }, []);
 
+  const replaceTemplate = useCallback((id: string, template: NewTemplate) => {
+    setTemplates((prev) => prev.map((t) => (t.id === id ? ({ ...template, id, createdAt: t.createdAt } as Template) : t)));
+  }, []);
+
   const personalBase = useMemo(() => personalBaseFor(mediaRoots, profile.folder), [mediaRoots, profile.folder]);
 
   const value = useMemo<AppApi>(
@@ -695,6 +723,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       resetPanels,
       templates,
       addTemplate,
+      replaceTemplate,
       removeTemplate,
       renameTemplate,
       updateTextTemplate,
@@ -720,6 +749,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       resetPanels,
       templates,
       addTemplate,
+      replaceTemplate,
       removeTemplate,
       renameTemplate,
       updateTextTemplate,

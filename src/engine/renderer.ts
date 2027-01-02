@@ -7,6 +7,7 @@
 import { CROP_CORNERS, CROP_HANDLES, handlePoint, handleRect, handleSizeFor, selectionRect, type CropHandle } from './crop';
 import { clipAtTime, previousAdjacent } from '../model/ops';
 import { effectIntensity, effectMotion } from '../model/effects';
+import { DEFAULT_MOTION, entranceSeconds, glyphCount, graphemes, motionPose, motionTimes, type MotionPose } from '../model/textMotion';
 import {
   clipEnd,
   contentAtomCount,
@@ -65,8 +66,9 @@ const SETTLE_WINDOW = 1 / 64;
 export function settledTime(clip: Clip, text: TextProps): number {
   const d = clip.duration;
   const typing = text.animation === 'typewriter' ? Math.min(d * 0.6, contentAtomCount(splitTextContent(text.content)) * 0.045) : 0;
-  const wanted = Math.max(text.animationDuration, clip.fadeIn, typing);
-  const latest = d - Math.max(Math.min(0.25, d / 2), clip.fadeOut) - 1e-3;
+  const wanted = Math.max(entranceSeconds(text, d), clip.fadeIn, typing);
+  const leave = text.animation === 'custom' && text.motion?.out === 'reverse' ? Math.min(Math.max(0.25, text.animationDuration), d / 2) : Math.min(0.25, d / 2);
+  const latest = d - Math.max(leave, clip.fadeOut) - 1e-3;
   return Math.max(0, Math.min(wanted, latest));
 }
 
@@ -625,10 +627,14 @@ export interface TextAnim {
    * タイプライターと違って**文字の途中でも切る**ので、字の形が端から現れる。
    */
   reveal: number | null;
+  /** 傾き（度）。自分で作った動きだけが使う。 */
+  rotate: number;
+  /** 1 文字ずつ動くとき、何文字目がどんな姿か（空白は数えない）。null なら全体で動く。 */
+  glyph: ((index: number) => MotionPose) | null;
 }
 
 export function textAnimation(text: TextProps, local: number, duration: number): TextAnim {
-  const anim: TextAnim = { alpha: 1, scale: 1, stretchX: 1, stretchY: 1, offsetX: 0, offsetY: 0, visibleChars: null, reveal: null };
+  const anim: TextAnim = { alpha: 1, scale: 1, stretchX: 1, stretchY: 1, offsetX: 0, offsetY: 0, visibleChars: null, reveal: null, rotate: 0, glyph: null };
   const inDur = Math.max(0.05, Math.min(text.animationDuration, duration / 2));
   const outDur = Math.min(0.25, duration / 2);
   const tIn = Math.max(0, Math.min(1, local / inDur));
@@ -703,6 +709,24 @@ export function textAnimation(text: TextProps, local: number, duration: number):
       const speed = Math.min(duration * 0.6, chars * 0.045);
       anim.visibleChars = speed <= 0 ? chars : Math.ceil((local / speed) * chars);
       anim.alpha = Math.min(1, tOut * 2);
+      break;
+    }
+    case 'custom': {
+      const m = text.motion ?? DEFAULT_MOTION;
+      const times = motionTimes(m, text.animationDuration, duration, m.each > 0 ? glyphCount(text.content) : 1);
+      const left = times.leave > 0 ? Math.max(0, Math.min(1, (duration - local) / times.leave)) : 1;
+      const back = m.out === 'reverse' && left < 1;
+      if (!back && times.each > 0 && local < times.enter) {
+        anim.glyph = (i) => motionPose(m, (local - i * times.each) / times.one);
+      } else {
+        const pose = motionPose(m, back ? left : local / times.one);
+        anim.scale = pose.scale;
+        anim.offsetX = pose.x;
+        anim.offsetY = pose.y;
+        anim.rotate = pose.rotate;
+        anim.alpha = pose.alpha;
+      }
+      if (m.out === 'fade') anim.alpha *= Math.min(1, left * 2);
       break;
     }
     default:
@@ -787,7 +811,7 @@ function drawTextClip(
   const cy = (0.5 + clip.y) * sequence.height + anim.offsetY;
 
   ctx.translate(cx, cy);
-  ctx.rotate((clip.rotate * Math.PI) / 180);
+  ctx.rotate(((clip.rotate + anim.rotate) * Math.PI) / 180);
   ctx.scale(anim.scale * anim.stretchX, anim.scale * anim.stretchY);
   ctx.globalAlpha = alpha;
 
@@ -838,42 +862,31 @@ function drawTextClip(
   // 絵文字とテキストをトークンごとに手で並べていくため、canvas 側の揃えは使わず常に left 基準で描く。
   ctx.textAlign = 'left';
 
-  lines.forEach((line, i) => {
-    const y = -blockHeight / 2 + bodyOffsetY + i * lineHeight + lineHeight / 2;
-    const w = widths[i];
-    let x = text.align === 'left' ? -blockWidth / 2 : text.align === 'right' ? blockWidth / 2 - w : -w / 2;
-
-    for (const token of line) {
-      if ('emoji' in token) {
-        const img = sources.emojiFor(token.emoji);
-        if (img) drawEmojiGlyph(ctx, img, x, y, emojiSize);
-        x += emojiSize;
-        continue;
-      }
-      const shadowY = text.shadowY ?? text.shadow * 0.25;
-      if (text.shadow > 0 || shadowY > 0) {
-        ctx.shadowColor = text.shadowColor ?? 'rgba(0,0,0,0.65)';
-        ctx.shadowBlur = text.shadow;
-        ctx.shadowOffsetY = shadowY;
-      }
-      // 縁は外側から内側へ重ねる。canvas の線は輪郭の内外へ半分ずつ広がるので、
-      // 外側の線は「内側の縁 + 外側の縁」の太さで引くと、内側の縁の外にちょうど残る。
-      const outerWidth = text.strokeWidth2 ?? 0;
-      if (outerWidth > 0) {
-        ctx.strokeStyle = text.strokeColor2 ?? '#000000';
-        ctx.lineWidth = (text.strokeWidth + outerWidth) * 2;
-        ctx.strokeText(token.text, x, y);
-        // 影は外側の縁にだけ落とす（内側にも落とすと縁の中が濁る）。
-        ctx.shadowColor = 'transparent';
-        ctx.shadowBlur = 0;
-      }
-      if (text.strokeWidth > 0) {
-        ctx.strokeStyle = text.strokeColor;
-        ctx.lineWidth = text.strokeWidth * 2;
-        ctx.strokeText(token.text, x, y);
-      }
-      ctx.shadowColor = 'transparent';
-      ctx.shadowBlur = 0;
+  // 縁は外側から内側へ重ねる。canvas の線は輪郭の内外へ半分ずつ広がるので、
+  // 外側の線は「内側の縁 + 外側の縁」の太さで引くと、内側の縁の外にちょうど残る。
+  const outerWidth = text.strokeWidth2 ?? 0;
+  const layers: ('outer' | 'inner' | 'fill')[] = [
+    ...(outerWidth > 0 ? (['outer'] as const) : []),
+    ...(text.strokeWidth > 0 ? (['inner'] as const) : []),
+    'fill',
+  ];
+  const shadowY = text.shadowY ?? text.shadow * 0.25;
+  /** 文字を 1 枚ぶん描く。影はいちばん外の縁にだけ落とす（内側にも落とすと縁の中が濁る）。 */
+  const paint = (layer: 'outer' | 'inner' | 'fill', str: string, x: number, y: number) => {
+    if (layer !== 'fill' && layer === layers[0] && (text.shadow > 0 || shadowY > 0)) {
+      ctx.shadowColor = text.shadowColor ?? 'rgba(0,0,0,0.65)';
+      ctx.shadowBlur = text.shadow;
+      ctx.shadowOffsetY = shadowY;
+    }
+    if (layer === 'outer') {
+      ctx.strokeStyle = text.strokeColor2 ?? '#000000';
+      ctx.lineWidth = (text.strokeWidth + outerWidth) * 2;
+      ctx.strokeText(str, x, y);
+    } else if (layer === 'inner') {
+      ctx.strokeStyle = text.strokeColor;
+      ctx.lineWidth = text.strokeWidth * 2;
+      ctx.strokeText(str, x, y);
+    } else {
       if (text.color2) {
         // 上から下へ、なだらかに色を変える（行ごとに、文字の高さに合わせて）。
         const fill = ctx.createLinearGradient(0, y - fontSize * 0.42, 0, y + fontSize * 0.42);
@@ -883,10 +896,59 @@ function drawTextClip(
       } else {
         ctx.fillStyle = text.color;
       }
-      ctx.fillText(token.text, x, y);
+      ctx.fillText(str, x, y);
+    }
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+  };
+
+  /** 1 文字ずつ動くとき。隣の文字の縁が前の文字の上に乗らないよう、全部の縁 → 全部の塗り、の順に描く。 */
+  const glyphs: { str?: string; img?: HTMLImageElement | null; x: number; y: number; w: number }[] = [];
+
+  lines.forEach((line, i) => {
+    const y = -blockHeight / 2 + bodyOffsetY + i * lineHeight + lineHeight / 2;
+    const w = widths[i];
+    let x = text.align === 'left' ? -blockWidth / 2 : text.align === 'right' ? blockWidth / 2 - w : -w / 2;
+
+    for (const token of line) {
+      if ('emoji' in token) {
+        const img = sources.emojiFor(token.emoji);
+        if (anim.glyph) glyphs.push({ img, x, y, w: emojiSize });
+        else if (img) drawEmojiGlyph(ctx, img, x, y, emojiSize);
+        x += emojiSize;
+        continue;
+      }
+      if (anim.glyph) {
+        let before = '';
+        for (const g of graphemes(token.text)) {
+          const from = ctx.measureText(before).width;
+          before += g;
+          if (g.trim() !== '') glyphs.push({ str: g, x: x + from, y, w: ctx.measureText(before).width - from });
+        }
+      } else {
+        for (const layer of layers) paint(layer, token.text, x, y);
+      }
       x += ctx.measureText(token.text).width;
     }
   });
+
+  if (anim.glyph) {
+    const poses = glyphs.map((_, i) => anim.glyph!(i));
+    for (const layer of layers) {
+      glyphs.forEach((g, i) => {
+        const pose = poses[i];
+        if (pose.alpha <= 0.002 || (g.str === undefined && layer !== 'fill')) return;
+        ctx.save();
+        ctx.globalAlpha = alpha * pose.alpha;
+        ctx.translate(g.x + g.w / 2 + pose.x, g.y + pose.y);
+        ctx.rotate((pose.rotate * Math.PI) / 180);
+        ctx.scale(pose.scale, pose.scale);
+        if (g.str !== undefined) paint(layer, g.str, -g.w / 2, 0);
+        else if (g.img) drawEmojiGlyph(ctx, g.img, -g.w / 2, 0, emojiSize);
+        ctx.restore();
+      });
+    }
+  }
 
   ctx.restore();
 

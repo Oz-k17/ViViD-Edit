@@ -15,6 +15,8 @@ const EN: Record<string, string> = {
   設定: 'Settings',
   テンプレート: 'Templates',
   テンプレート集: 'Templates',
+  素材加工: 'Craft',
+  加工: 'Craft',
   完成品: 'Outputs',
   保存: 'Save',
   適用: 'Apply',

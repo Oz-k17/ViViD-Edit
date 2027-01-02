@@ -3117,6 +3117,29 @@ eq('空文字', wrap('', 10), ['']);
   check('まとめて付く。短いクリップでは長さを収める', tr('b').type === 'wipe' && tr('b').duration === 0.5 && tr('d').duration === 0.3 && tr('b2').type === 'none');
 }
 
+{
+  // 自分で作る動き（素材加工）
+  const M = await import('../src/model/textMotion.ts'); const { textAnimation, settledTime } = await import('../src/engine/renderer.ts'); const { DEFAULT_TEXT: DT } = await import('../src/model/factory.ts'); const B = await import('../src/model/textBulk.ts');
+  const poses = (m) => Array.from({ length: 101 }, (_, i) => M.motionPose(m, i / 100)); const puku = M.MOTION_STARTS.find((s) => s.key === 'puku').motion;
+  check('どの土台も、はじめの姿から始まり、ちょうどふつうの姿で終わる', M.MOTION_STARTS.every(({ motion: m }) => { const p = poses(m); const z = p[100]; return Math.abs(p[0].x - m.x) < 1e-9 && Math.abs(p[0].rotate - m.rotate) < 1e-9 && z.scale === 1 && z.x === 0 && z.y === 0 && z.rotate === 0 && z.alpha === 1; }));
+  check('途中で飛ばない（1% 進む間の変化が小さい）', M.MOTION_STARTS.every(({ motion: m }) => { const p = poses(m); return p.every((q, i) => i === 0 || (Math.abs(q.scale - p[i - 1].scale) < 0.12 && Math.abs(q.y - p[i - 1].y) < 30)); }));
+  const top = Math.max(...poses(puku).map((p) => p.scale)); const low = Math.min(...poses(puku).slice(60).map((p) => p.scale)); check('ふくらみ 20% なら 120% まで。揺り戻しで 1 を少し下回る', Math.abs(top - 1.2) < 0.005 && low < 0.97 && low > 0.88, `${top} ${low}`);
+  check('大きい所から縮む動きは、小さくなる側へ行き過ぎる', Math.min(...poses(M.MOTION_STARTS.find((s) => s.key === 'don').motion).map((p) => p.scale)) < 0.92);
+  check('動いて出るだけの動きは、大きさが変わらない', poses(M.MOTION_STARTS.find((s) => s.key === 'up').motion).every((p) => p.scale === 1));
+  const t = M.motionTimes({ ...puku, each: 0.1 }, 0.4, 1, 30); check('短いテロップでは 1 文字ずつの遅れを詰めて、消える前に出きる', t.enter <= 1 - t.leave + 1e-9 && t.each < 0.1, JSON.stringify(t));
+  check('空白と改行は数えず、結合した絵文字は 1 文字', M.glyphCount('あ い\nう👨‍👩‍👧') === 4, String(M.glyphCount('あ い\nう👨‍👩‍👧')));
+  const text = { ...DT, content: 'あいう', animation: 'custom', animationDuration: 0.3, motion: { ...puku, each: 0.1, out: 'reverse' } }; const a = textAnimation(text, 0.15, 3);
+  check('1 文字ずつ: 先の文字ほど進んでいて、まだの文字は見えない', a.glyph && a.glyph(0).scale > a.glyph(1).scale && a.glyph(2).alpha === 0 && textAnimation(text, 0.6, 3).glyph === null);
+  check('逆の動きで消える', textAnimation(text, 2.99, 3).alpha < 0.3 && textAnimation({ ...text, motion: { ...text.motion, out: 'cut' } }, 2.999, 3).alpha === 1);
+  const cap = settledTime({ duration: 3, fadeIn: 0, fadeOut: 0 }, text); check('止まったコマは、全部の文字が出きった所で見せる', cap >= 0.5 && textAnimation(text, cap + 1e-6, 3).scale === 1, String(cap));
+  const seq = { clips: [{ id: 'x', text }] }; check('別のスタイルを丸ごと当てると、前の動きは残らない', B.applyTextLook(seq, ['x'], { ...B.CLEAR_LOOK, ...DT }).clips[0].text.motion === undefined);
+  check('「ポップ」を直し始めると、ポップに近い形から', M.motionOf({ ...DT, animation: 'pop' }).motion.scale === 0.6 && M.motionOf(text).motion.each === 0.1 && M.motionOf({ ...DT, animation: 'slideRight' }).motion.x === -220);
+  // 映像エフェクトの組み合わせ
+  const E = await import('../src/model/effectSet.ts'); const set = E.EFFECT_STARTS[0].effects; const once = E.addEffectSet([{ id: '1', type: 'zoom', intensity: 1 }, { id: '2', type: 'sepia', intensity: 0.5 }], set); const twice = E.addEffectSet(once, set);
+  check('組み合わせは同じ種類を置き換え、ほかは残す。2 回押しても重ならない', once.map((e) => e.type).join() === 'sepia,zoom,shake' && twice.length === 3 && new Set(twice.map((e) => e.id)).size === 3, once.map((e) => e.type).join());
+  const sq = E.applyEffectSet({ clips: [{ id: 'v', kind: 'video', effects: [] }, { id: 't', kind: 'text', effects: [] }, { id: 'n', kind: 'nest', effects: [] }] }, ['v', 't', 'n'], set).clips; check('映像にだけ付く', sq.map((c) => c.effects.length).join() === '2,0,2' && E.partsOf(sq[0].effects).every((e) => !('id' in e)));
+}
+
 let failed = 0;
 for (const r of results) {
   if (!r.ok) failed += 1;

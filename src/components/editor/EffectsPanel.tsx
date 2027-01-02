@@ -6,8 +6,11 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import { formatTime } from '../../engine/media';
 import { player } from '../../engine/player';
+import { applyEffectSet, takesEffects } from '../../model/effectSet';
 import { seamsOf, setTransition, targetSeams } from '../../model/transitions';
 import { TRANSITION_META, type TransitionType } from '../../model/types';
+import { useApp } from '../../store/app';
+import { openCraft } from '../../store/craft';
 import { useEditor } from '../../store/editor';
 import { Icon } from '../Icon';
 import { EmptyHint, Field, Panel, Slider } from '../ui';
@@ -17,6 +20,8 @@ import { TransitionHint, TransitionName } from './TransitionPicker';
 
 export function EffectsPanel() {
   const { sequence, selection, apply } = useEditor();
+  const sets = useApp().templates.filter((t) => t.kind === 'effect');
+  const visuals = sequence.clips.filter((c) => selection.includes(c.id) && takesEffects(c)).map((c) => c.id);
   const seams = useMemo(() => seamsOf(sequence), [sequence]);
   // 再生中に毎回描き直さないよう、時刻ではなく「付ける先」が変わったときだけ描く。
   const find = () => targetSeams(seams, sequence.clips, selection, player.getTime());
@@ -71,6 +76,23 @@ export function EffectsPanel() {
           />
         </Field>
       )}
+
+      <h3 className="fx-title fx-second">
+        自分のエフェクト
+        {sets.length > 0 && <span className="fx-target">{visuals.length > 0 ? `選んだ映像 ${visuals.length} 本` : '映像を選ぶと付けられます'}</span>}
+      </h3>
+      <div className="chip-row wrap">
+        {sets.map((s) =>
+          s.kind === 'effect' ? (
+            <button key={s.id} type="button" className="chip" disabled={visuals.length === 0} onClick={() => apply((seq) => applyEffectSet(seq, visuals, s.effects))}>
+              {s.name}
+            </button>
+          ) : null,
+        )}
+        <button type="button" className="chip" onClick={() => openCraft('effect')}>
+          <Icon name="plus" size={15} />作る
+        </button>
+      </div>
     </Panel>
   );
 }

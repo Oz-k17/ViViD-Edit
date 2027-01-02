@@ -1,21 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
-import { Brand, SiteNav } from '../components/SiteNav';
-import { LayoutToggle } from '../components/LayoutToggle';
-import { ButtonField, ColorInput, Field, Panel, Segmented, Slider, Toggle } from '../components/ui';
-import { useFontOptions } from '../components/fontOptions';
-import { FONT_FILE_ACCEPT, fontCss, fontRegistry } from '../engine/fonts';
-import { player } from '../engine/player';
-import { renderFrame } from '../engine/renderer';
-import { DEFAULT_TEXT, createSequence, textClip } from '../model/factory';
-import type { Sequence, TextProps } from '../model/types';
-import { TEXT_PRESETS } from '../presets';
-import { useNavigate } from '../router';
-import { useApp } from '../store/app';
-import { useEditor } from '../store/editor';
+import { ButtonField, ColorInput, Field, Panel, Segmented, Slider, Toggle } from '../../components/ui';
+import { useFontOptions } from '../../components/fontOptions';
+import { FONT_FILE_ACCEPT, fontCss, fontRegistry } from '../../engine/fonts';
+import { player } from '../../engine/player';
+import { renderFrame } from '../../engine/renderer';
+import { DEFAULT_TEXT, createSequence, textClip } from '../../model/factory';
+import { sameMotion } from '../../model/textMotion';
+import { TEXT_ANIMATION_LABELS, type Sequence, type TextAnimation, type TextProps } from '../../model/types';
+import { TEXT_PRESETS } from '../../presets';
+import { useNavigate } from '../../router';
+import { useApp } from '../../store/app';
+import { useEditor } from '../../store/editor';
 import { useSyncExternalStore } from 'react';
+import { useDraft } from './useDraft';
 
 /**
- * テキストスタイルを作る画面。フォント（自分で足したものも）・文字の色・輪郭線（2 重まで）・太さ・大きさ・影などを、
+ * 素材加工の「テロップの見た目」。フォント（自分で足したものも）・文字の色・輪郭線（2 重まで）・太さ・大きさ・影などを、
  * 見本を見ながら決めて、テンプレート（テロップスタイル）として保存する。保存したものは、エディタの
  * テキストの「スタイル」→「自分のスタイル」から当てられる。
  */
@@ -36,10 +36,10 @@ const WEIGHTS = [
 
 type Outline = '0' | '1' | '2';
 
-const PREVIEW_W = 1080;
-const PREVIEW_H = 600;
+export const PREVIEW_W = 1080;
+export const PREVIEW_H = 600;
 
-function drawBackdrop(ctx: CanvasRenderingContext2D, kind: Backdrop) {
+export function drawBackdrop(ctx: CanvasRenderingContext2D, kind: Backdrop) {
   if (kind === 'dark' || kind === 'light') {
     ctx.fillStyle = kind === 'dark' ? '#1f2024' : '#f1f1f1';
     ctx.fillRect(0, 0, PREVIEW_W, PREVIEW_H);
@@ -74,16 +74,19 @@ interface Editing {
 
 const freshStyle = (): TextProps => ({ ...DEFAULT_TEXT, content: 'テキストを入力', animation: 'none' });
 
-export default function TextStylePage() {
+export function StyleEditor() {
   const { templates, addTemplate, updateTextTemplate, renameTemplate, removeTemplate } = useApp();
   const { sequence, selection, apply } = useEditor();
   const navigate = useNavigate();
   const styles = templates.filter((t) => t.kind === 'text');
-  const [editing, setEditing] = useState<Editing>(() => ({ id: null, name: '', text: freshStyle() }));
+  const [editing, setEditing] = useDraft<Editing>('style', () => ({ id: null, name: '', text: freshStyle() }));
   const [sample, setSample] = useState('今日の配信、\nいちばんの神回 BEST!');
   const [backdrop, setBackdrop] = useState<Backdrop>('busy');
   const [note, setNote] = useState<string | null>(null);
   const text = editing.text;
+  const motions = templates.filter((t) => t.kind === 'motion');
+  const motionValue =
+    text.animation === 'custom' ? (motions.find((t) => t.kind === 'motion' && sameMotion(text.motion, t.motion) && t.duration === text.animationDuration)?.id ?? 'custom') : text.animation;
   const set = (patch: Partial<TextProps>) => setEditing((e) => ({ ...e, text: { ...e.text, ...patch } }));
   const fontOptions = useFontOptions(text.fontFamily);
   const fonts = useSyncExternalStore(fontRegistry.subscribe, () => fontRegistry.list());
@@ -190,16 +193,7 @@ export default function TextStylePage() {
   };
 
   return (
-    <div className="page">
-      <header className="topbar">
-        <Brand />
-        <SiteNav />
-        <div className="topbar-actions">
-          <LayoutToggle />
-        </div>
-      </header>
-
-      <main className="page-body text-style-page">
+      <div className="text-style-page">
         <Panel title={`スタイル（${styles.length}）`}>
           <button type="button" className={editing.id === null ? 'wide primary' : 'wide'} onClick={startNew}>
             ＋ 新しく作る
@@ -209,7 +203,7 @@ export default function TextStylePage() {
               value=""
               onChange={(e) => {
                 const preset = TEXT_PRESETS.find((p) => p.key === e.target.value);
-                if (preset) set({ ...preset.text, content: 'テキストを入力', animation: 'none' });
+                if (preset) set({ ...preset.text, content: 'テキストを入力' });
               }}
             >
               <option value="">選ぶ…</option>
@@ -315,6 +309,35 @@ export default function TextStylePage() {
             <ColorInput value={text.color} onChange={(color) => set({ color })} />
           </Field>
 
+          <Field label="出てくるときの動き">
+            <select
+              value={motionValue}
+              onChange={(e) => {
+                const mine = motions.find((t) => t.id === e.target.value);
+                if (mine?.kind === 'motion') set({ animation: 'custom', motion: mine.motion, animationDuration: mine.duration });
+                else if (e.target.value !== 'custom') set({ animation: e.target.value as TextAnimation, motion: undefined });
+              }}
+            >
+              {motionValue === 'custom' && <option value="custom">自分の動き</option>}
+              {motions.length > 0 && (
+                <optgroup label="自分の動き">
+                  {motions.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              <optgroup label="はじめから入っている動き">
+                {(Object.keys(TEXT_ANIMATION_LABELS) as TextAnimation[]).filter((a) => a !== 'custom').map((a) => (
+                  <option key={a} value={a}>
+                    {TEXT_ANIMATION_LABELS[a]}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+          </Field>
+
           <ButtonField label="輪郭線" hint="2 重にすると、内側の線のさらに外へ、もう 1 本引きます">
             <Segmented
               value={outline}
@@ -402,7 +425,6 @@ export default function TextStylePage() {
           </div>
           {note && <p className="muted small">{note}</p>}
         </Panel>
-      </main>
-    </div>
+      </div>
   );
 }

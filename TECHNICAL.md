@@ -466,9 +466,17 @@ whisper は声の無い所を渡されると、黙るのではなく**言葉を�
 - 入場の動きの「ふわっと」（`rise`）は 36px 浮き上がり、「ぷるん」（`stretch`）は縦を `1 − e^{−7t}·cos(3.2πt)` で伸ばし、縦が縮んでいる間は横を最大 1.35 倍に広げる（`TextAnim.stretchX/Y`、`textAnimation` を書き出して自己試験で確かめる）
 - ルック（`presets.ts` の `applyLook`）は、動き（`MOTION_EFFECTS`）を残して色のエフェクトだけを入れ替える。いま当たっているルックは `activeLook`（時間の効かせ方を付けた色は、ルックとみなさない）
 
+### 素材加工（自分で作る動きと、映像エフェクトの組み合わせ）
+
+- 画面は `pages/craft/CraftPage.tsx`（`StyleEditor` / `MotionEditor` / `EffectEditor`）。前の `/text-styles` も同じ画面を開く。作りかけは `useDraft` がモジュールの中に持つ（保存はしない）。編集画面からの受け渡しは `store/craft.ts` の `openCraft`
+- **動き**（`model/textMotion.ts`）: はじめの姿（大きさ・位置・傾き・透け）と弾み方（`over` 行き過ぎ・`swings` 揺り戻し）だけを持ち、`motionPose(m, t)` が 0〜1 の姿を返す。t=1 は必ずふつうの姿。テロップには `animation: 'custom'` と `motion` の**写し**を持たせるので、保存した動きを後で直したり消したりしても、作った動画は変わらない
+- 1 文字ずつの動きは、字ごとに `TextAnim.glyph(i)` の姿で描く。結合した絵文字は 1 文字、空白と改行は数えない。短いテロップでは遅れを詰めて、消える前に出きる（`motionTimes`）。出きったあとは、ふつうの 1 行ごとの描き方に戻る
+- **組み合わせ**（`model/effectSet.ts`）: `id` を除いたエフェクトの並び。付けるときは同じ種類を置き換え、ほかは残す
+- どちらもテンプレート（`kind: 'motion' | 'effect'`）として `vivid.templates` に入る
+
 ### テキストスタイルと、自分で足したフォント
 
-- 画面は `pages/TextStylePage.tsx`。見本はプレビューと同じ `renderFrame` で描く（テロップ 1 本だけのシーケンスを、背景を透明にして、先に描いた背景の上へ）。保存はテロップスタイルのテンプレート（`kind: 'text'`）で、書き換えは `updateTextTemplate`
+- 画面は `pages/craft/StyleEditor.tsx`。見本はプレビューと同じ `renderFrame` で描く（テロップ 1 本だけのシーケンスを、背景を透明にして、先に描いた背景の上へ）。保存はテロップスタイルのテンプレート（`kind: 'text'`）で、書き換えは `updateTextTemplate`
 - **フォント**（`engine/fonts.ts`）: ファイルは IndexedDB（`vivid-fonts`）に Blob ごと取っておき、開くたびに `FontFace` で読み込んで `document.fonts` に登録する。Google Fonts は名前だけを取っておき、CSS を取ってきて `<style>` で入れる（太さを持たないフォントは太さ付きの指定が丸ごと断られるので、可変 → 400/700/900 → 400/700 → 指定なし、の順に試す）
 - テロップの `fontFamily` は `"足したフォント", "Noto Sans JP", system-ui, sans-serif`。英字だけのフォントでも日本語が豆腐にならない。書き出しは `document.fonts.ready` を待ってから描くので、足したフォントもそのまま焼き込まれる
 - フォントの選び先（`components/fontOptions.ts`）は、いまの値が一覧に無いとき（フォントを消した・別の端末で作った）も「この端末に無いフォント」として残し、黙って別のフォントに変わらないようにする
